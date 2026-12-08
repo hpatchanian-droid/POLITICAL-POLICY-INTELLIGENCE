@@ -53,6 +53,8 @@ function deadlineDate(iso: string | null): Date | null {
   return iso ? parseSourceDate(`${iso}T23:59:00`) : null;
 }
 
+const oneLine = (s: string) => cleanText(s).replace(/\s+/g, " ").trim();
+
 function text($el: { text(): string }): string {
   return cleanText($el.text());
 }
@@ -73,6 +75,7 @@ export function parsePart1Index(html: string, baseUrl: string): IndexEntry[] {
     else if (tag === "a") {
       const href = $(el).attr("href");
       if (!href || href.startsWith("#") || /^https?:/.test(href) && !href.includes("gazette.gc.ca")) return;
+      if ($(el).closest("h2, h3, h4").length) return; // section-heading links point to whole pages, not to a notice
       if (!section || /footnote|supplement/i.test(section)) return;
       out.push({ section, department, subject, label: t, url: new URL(href, baseUrl).toString() });
     }
@@ -195,8 +198,8 @@ export function parsePart2Index(html: string, baseUrl: string): Part2Entry[] {
     const reg = /\b(SOR|SI)\/\d{4}-\d+/.exec(liText)?.[0] ?? null;
     const dm = /\b(\d{2})\/(\d{2})\/(\d{2})\b/.exec(liText);
     out.push({
-      label: cleanText(namePart),
-      act: actPart ? cleanText(actPart) : null,
+      label: oneLine(namePart),
+      act: actPart ? oneLine(actPart) : null,
       registration: reg,
       registeredOn: dm ? `20${dm[3]}-${dm[2]}-${dm[1]}` : null,
       url: new URL(href, baseUrl).toString(),

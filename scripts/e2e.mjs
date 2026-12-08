@@ -1,0 +1,238 @@
+/**
+ * End-to-end smoke test against a running server (default http://127.0.0.1:3000).
+ * Usage: BASE_URL=http://127.0.0.1:3100 node scripts/e2e.mjs [screenshotDir]
+ *
+ * Exercises: landing → register → onboarding → dashboard → feed filters → detail
+ * (save, track) → legislation → search + saved search → watchlist keyword →
+ * settings (profile save, notification prefs, invite) → report + PDF → sources →
+ * alerts → sign out → sign in → tenant isolation (second user cannot read the first's report).
+ */
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const BASE = process.env.BASE_URL ?? "http://127.0.0.1:3000";
+const SHOTS = process.argv[2];
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+async function step(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    results.push({ name, ok: true, ms: Date.now() - t });
+    console.log(`  ✓ ${name} (${Date.now() - t}ms)`);
+  } catch (e) {
+    results.push({ name, ok: false, error: e.message });
+    console.log(`  ✗ ${name}\n    ${e.message.split("\n")[0]}`);
+    throw e;
+  }
+}
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: false }); };
+
+async function expectText(page, text, timeout = 15000) {
+  await page.getByText(text, { exact: false }).first().waitFor({ timeout });
+}
+
+async function register(page, { name, email, password, company }) {
+  await page.goto(`${BASE}/register`);
+  await page.fill("#fullName", name);
+  await page.fill("#email", email);
+  await page.fill("#password", password);
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/onboarding", { timeout: 20000 });
+  await page.fill("#companyName", company);
+  await page.selectOption("#industry", "construction");
+  await page.selectOption("#companyType", { index: 1 });
+  // jurisdictions: both checked by default in onboarding
+  for (const t of ["housing", "infrastructure", "public_procurement"]) {
+    const box = page.locator(`input[name=topics][value=${t}]`);
+    if (await box.count()) await box.check();
+  }
+  const kw = page.locator("#keywords");
+  if (await kw.count()) await kw.fill("housing, infrastructure");
+  await page.click("button[type=submit]");
+  await page.waitForURL(`${BASE}/app`, { timeout: 60000 });
+}
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+const page = await ctx.newPage();
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("console", (m) => { if (m.type() === "error" && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+
+const stamp = Date.now();
+const userA = { name: "E2E Owner", email: `owner+${stamp}@e2e.test`, password: "correct-horse-battery-1", company: `E2E Construction ${stamp}` };
+let developmentUrl = "";
+let reportUrl = "";
+
+try {
+  console.log(`E2E against ${BASE}`);
+  await step("landing page renders honest coverage", async () => {
+    await page.goto(BASE);
+    await expectText(page, "Coverage — stated plainly");
+    await expectText(page, "planned");
+    await shot(page, "01-landing");
+  });
+
+  await step("protected route redirects to login", async () => {
+    await page.goto(`${BASE}/app/intelligence`);
+    await page.waitForURL("**/login?next=*");
+  });
+
+  await step("register + onboarding creates workspace", async () => {
+    await register(page, userA);
+    await expectText(page, "intelligence brief");
+    await shot(page, "02-dashboard");
+  });
+
+  await step("dashboard shows ranked, real items", async () => {
+    const rows = page.locator("a[href^='/app/developments/']");
+    if ((await rows.count()) < 3) throw new Error("expected ranked developments on dashboard");
+  });
+
+  await step("feed filters (Quebec bills, recent)", async () => {
+    await page.goto(`${BASE}/app/intelligence?jurisdiction=CA-QC&type=bill&sort=recent`);
+    await expectText(page, "Intelligence feed");
+    const first = page.locator("a[href^='/app/developments/']").first();
+    await first.waitFor();
+    const badges = await page.locator("main").innerText();
+    if (!badges.includes("QC")) throw new Error("Quebec filter not applied");
+    await shot(page, "03-feed-qc");
+  });
+
+  await step("development detail separates facts / AI / implications", async () => {
+    await page.goto(`${BASE}/app/legislation?jurisdiction=CA&sort=relevance`);
+    const link = page.locator("tbody a[href^='/app/developments/']").first();
+    await link.waitFor();
+    await link.click();
+    await page.waitForURL("**/app/developments/*");
+    developmentUrl = page.url();
+    await expectText(page, "Verified facts");
+    await expectText(page, "AI analysis");
+    await expectText(page, "Relevance to you");
+    await expectText(page, "Official source");
+    await shot(page, "04-detail");
+  });
+
+  await step("save and track an item", async () => {
+    await page.getByRole("button", { name: "Save" }).first().click();
+    await page.getByRole("button", { name: /Track changes/ }).click();
+    await expectText(page, "Tracking");
+    await page.goto(`${BASE}/app/saved`);
+    await expectText(page, "Organization watchlist");
+    const tracked = page.locator("main a[href^='/app/developments/']");
+    if ((await tracked.count()) < 2) throw new Error("tracked + saved item should both appear");
+  });
+
+  await step("watchlist keyword", async () => {
+    await page.fill("input[name=value][placeholder*=keyword]", "prompt payment");
+    await page.getByRole("button", { name: "Add keyword" }).click();
+    await expectText(page, "Added to watchlist");
+    await page.reload();
+    await expectText(page, "prompt payment");
+    await shot(page, "05-saved");
+  });
+
+  await step("search (French term) + save search", async () => {
+    await page.goto(`${BASE}/app/search?q=logement`);
+    await expectText(page, "result");
+    await page.getByRole("button", { name: "Save search" }).click();
+    await expectText(page, "Search saved");
+    await shot(page, "06-search");
+  });
+
+  await step("regulatory page shows not-in-force notice", async () => {
+    await page.goto(`${BASE}/app/regulatory`);
+    await expectText(page, "not in force");
+  });
+
+  await step("settings: profile save recomputes relevance", async () => {
+    await page.goto(`${BASE}/app/settings`);
+    await page.locator("#keywords").fill("housing, infrastructure, procurement");
+    await page.getByRole("button", { name: "Save profile" }).click();
+    await expectText(page, "Relevance scores recomputed", 30000);
+  });
+
+  await step("settings: notification preferences", async () => {
+    await page.selectOption("#frequency", "weekly");
+    await page.getByRole("button", { name: "Save preferences" }).click();
+    await expectText(page, "Notification preferences saved");
+  });
+
+  await step("settings: invite member (email not configured → link shown)", async () => {
+    await page.fill("input[name=email][placeholder*=colleague]", `analyst+${stamp}@e2e.test`);
+    await page.getByRole("button", { name: "Send invitation" }).click();
+    await expectText(page, "/invite/");
+    await shot(page, "07-settings");
+  });
+
+  await step("report generation + PDF download", async () => {
+    await page.goto(`${BASE}/app/reports`);
+    await page.getByRole("button", { name: "Generate report" }).click();
+    await page.waitForURL("**/app/reports/*", { timeout: 30000 });
+    reportUrl = page.url().split(/[?#]/)[0];
+    console.log("    report:", reportUrl);
+    await expectText(page, "Policy intelligence report");
+    await shot(page, "08-report");
+    // Fetch from the page so the browser's own (Secure, httpOnly) session cookie is used.
+    const pdf = await page.evaluate(async (u) => {
+      const r = await fetch(u);
+      const b = new Uint8Array(await r.arrayBuffer());
+      return { status: r.status, type: r.headers.get("content-type"), head: String.fromCharCode(...b.slice(0, 4)), length: b.length };
+    }, `${reportUrl}/pdf`);
+    if (pdf.status !== 200) throw new Error(`PDF status ${pdf.status}`);
+    if (pdf.head !== "%PDF") throw new Error(`not a PDF (${pdf.type})`);
+    const body = { length: pdf.length };
+    if (body.length < 2000) throw new Error("PDF suspiciously small");
+  });
+
+  await step("sources page shows status per source", async () => {
+    await page.goto(`${BASE}/app/sources`);
+    await expectText(page, "Operational");
+    await expectText(page, "Planned — not connected");
+    await shot(page, "09-sources");
+  });
+
+  await step("alerts page renders", async () => {
+    await page.goto(`${BASE}/app/alerts`);
+    await expectText(page, "Alerts");
+  });
+
+  await step("sign out, sign in again", async () => {
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL("**/login");
+    await page.fill("#email", userA.email);
+    await page.fill("#password", "wrong-password-123");
+    await page.click("button[type=submit]");
+    await expectText(page, "Invalid email or password");
+    await page.fill("#password", userA.password);
+    await page.click("button[type=submit]");
+    await page.waitForURL(`${BASE}/app`);
+  });
+
+  await step("tenant isolation: another org cannot open the report", async () => {
+    const ctx2 = await browser.newContext();
+    const p2 = await ctx2.newPage();
+    await register(p2, { name: "Other Org", email: `other+${stamp}@e2e.test`, password: "another-password-9", company: `Other Co ${stamp}` });
+    const r = await p2.goto(reportUrl);
+    const txt = await p2.locator("body").innerText();
+    if (r.status() !== 404 && !/not found|could not be found/i.test(txt)) throw new Error(`report visible to other org (status ${r.status()})`);
+    const pdfStatus = await p2.evaluate(async (u) => (await fetch(u)).status, `${reportUrl}/pdf`);
+    if (pdfStatus !== 404) throw new Error(`PDF visible to other org (status ${pdfStatus})`);
+    await ctx2.close();
+  });
+
+  if (errors.length) console.log(`\nBrowser errors (${errors.length}):\n  ${[...new Set(errors)].slice(0, 10).join("\n  ")}`);
+} catch {
+  if (SHOTS) await page.screenshot({ path: join(SHOTS, "failure.png"), fullPage: true }).catch(() => {});
+} finally {
+  await browser.close();
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} steps passed`);
+  process.exitCode = failed ? 1 : 0;
+}

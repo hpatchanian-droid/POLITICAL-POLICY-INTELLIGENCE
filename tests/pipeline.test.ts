@@ -1,0 +1,124 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { adminDb, closeDb, withUser } from "@/lib/db";
+import { upsertRecord } from "@/lib/ingestion/pipeline";
+import type { NormalizedRecord } from "@/lib/ingestion/types";
+import { recomputeRelevance } from "@/lib/relevance";
+import { deliverEmails, generateNotifications, kindFor } from "@/lib/notify";
+import { assertTestDatabase, createOrg, createUser, ensureTestSource } from "./db";
+
+let source: string;
+const PUBLISHED = new Date(Date.now() - 2 * 86400_000);
+const ext = `C-${Math.floor(Math.random() * 1e6)}`;
+const bill = (o: Partial<NormalizedRecord> = {}): NormalizedRecord => ({
+  externalId: `test/${ext}`, type: "bill", title: `Bill ${ext}: Housing Construction Acceleration Act`,
+  summary: "An Act to accelerate housing construction and modernize the building code.", language: "en",
+  jurisdictionCode: "CA", status: "introduced", statusLabel: "At second reading in the House of Commons",
+  sourceUrl: `https://www.parl.ca/legisinfo/en/bill/test/${ext}`, publishedAt: PUBLISHED, sourceUpdatedAt: PUBLISHED, raw: { n: 1 },
+  legislation: { legislature: "Parliament of Canada", parliament: 99, session: 1, billNumber: ext, status: "introduced", isGovernmentBill: true },
+  events: [{ occurredAt: new Date("2026-11-01T15:00:00Z"), label: "First reading", chamber: "House of Commons" }],
+  ...o,
+});
+const upsert = (r: NormalizedRecord) => adminDb().begin((tx) => upsertRecord(tx as never, source, r));
+
+beforeAll(async () => {
+  await assertTestDatabase();
+  source = await ensureTestSource();
+});
+afterAll(() => closeDb());
+
+describe("change detection", () => {
+  let id: string;
+  it("creates, then recognizes an identical record as unchanged", async () => {
+    const a = await upsert(bill());
+    expect(a.outcome).toBe("created");
+    id = a.id;
+    const b = await upsert(bill({ raw: { n: 2, fetchedAt: Date.now() } })); // raw payload differences don't count
+    expect(b.outcome).toBe("unchanged");
+  });
+
+  it("records a status change with a new version and a change entry", async () => {
+    const r = await upsert(bill({ status: "passed_one_chamber", statusLabel: "At second reading in the Senate",
+      legislation: { legislature: "Parliament of Canada", parliament: 99, session: 1, billNumber: ext, status: "passed_one_chamber", isGovernmentBill: true } }));
+    expect(r.outcome).toBe("updated");
+    const [d] = await adminDb()`select version, status from public.developments where id = ${id}`;
+    expect(d.version).toBe(2);
+    expect(d.status).toBe("passed_one_chamber");
+    const changes = await adminDb()`select change_type, summary from public.development_changes where development_id = ${id} order by detected_at`;
+    expect(changes.map((c) => c.change_type)).toEqual(expect.arrayContaining(["created", "status"]));
+    const versions = await adminDb()`select count(*)::int as n from public.development_versions where development_id = ${id}`;
+    expect(versions[0].n).toBeGreaterThanOrEqual(2);
+  });
+
+  it("normalizes multi-line titles", async () => {
+    const r = await upsert(bill({ externalId: `test/${ext}-ml`, title: "Regulations Amending the\n   Building Code", sourceUrl: `https://www.parl.ca/x/${ext}-ml`, type: "regulation_final", legislation: undefined }));
+    const [d] = await adminDb()`select title from public.developments where id = ${r.id}`;
+    expect(d.title).toBe("Regulations Amending the Building Code");
+  });
+
+  it("rejects non-https source URLs", async () => {
+    await expect(upsert(bill({ externalId: `test/${ext}-bad`, sourceUrl: "http://insecure.example/x" }))).rejects.toThrow(/https/);
+  });
+});
+
+describe("alerts", () => {
+  it("maps change types to alert kinds", () => {
+    expect(kindFor("created", "bill")).toBe("new_bill");
+    expect(kindFor("status", "bill")).toBe("bill_status");
+    expect(kindFor("created", "regulation_proposed")).toBe("new_regulation");
+    expect(kindFor("content", "bill")).toBe("tracked_change");
+  });
+
+  it("notifies relevant members once, never duplicates, and emails each alert once", async () => {
+    // Org created before the change is detected.
+    const u = await createUser("alerts");
+    const org = await createOrg(u.id, "Alerts Construction");
+    await adminDb()`update public.intelligence_profiles set industries = '{construction}', topics = '{housing}', jurisdictions = '{CA}' where organization_id = ${org}`;
+    await adminDb()`update public.notification_preferences set min_priority = 'medium', frequency = 'realtime' where organization_id = ${org}`;
+    await adminDb()`update public.development_changes set notified = true where not notified`; // ignore earlier test changes
+
+    const e2 = `C-${Math.floor(Math.random() * 1e6)}`;
+    const r = await upsert(bill({ externalId: `test/${e2}`, sourceUrl: `https://www.parl.ca/legisinfo/en/bill/test/${e2}`, title: `Bill ${e2}: Housing Construction Acceleration Act`,
+      legislation: { legislature: "Parliament of Canada", parliament: 99, session: 1, billNumber: e2, status: "introduced", isGovernmentBill: true } }));
+    await recomputeRelevance({ developmentIds: [r.id], orgIds: [org] });
+
+    const first = await generateNotifications();
+    expect(first.created).toBeGreaterThanOrEqual(1);
+    const second = await generateNotifications();
+    expect(second.created).toBe(0);
+    // Re-processing the same change (e.g. after a crash) still cannot duplicate.
+    await adminDb()`update public.development_changes set notified = false where development_id = ${r.id}`;
+    await generateNotifications();
+    const rows = await adminDb()`select kind, priority from public.notifications where user_id = ${u.id} and development_id = ${r.id}`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind).toBe("new_bill");
+
+    const d1 = await deliverEmails();
+    expect(d1.notifications).toBeGreaterThanOrEqual(1);
+    const outbox = await adminDb()`select status from public.email_outbox where user_id = ${u.id}`;
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0].status).toBe("skipped"); // no email provider configured in tests: recorded, never faked as sent
+    await deliverEmails();
+    expect(await adminDb()`select 1 from public.email_outbox where user_id = ${u.id}`).toHaveLength(1);
+  });
+
+  it("does not alert organizations about changes detected before they existed", async () => {
+    const e3 = `C-${Math.floor(Math.random() * 1e6)}`;
+    const r = await upsert(bill({ externalId: `test/${e3}`, sourceUrl: `https://www.parl.ca/legisinfo/en/bill/test/${e3}`,
+      legislation: { legislature: "Parliament of Canada", parliament: 99, session: 1, billNumber: e3, status: "introduced", isGovernmentBill: true } }));
+    await new Promise((res) => setTimeout(res, 20));
+    const u = await createUser("late");
+    const org = await createOrg(u.id, "Latecomer Inc");
+    await adminDb()`update public.intelligence_profiles set industries = '{construction}', topics = '{housing}', jurisdictions = '{CA}' where organization_id = ${org}`;
+    await recomputeRelevance({ developmentIds: [r.id], orgIds: [org] });
+    await generateNotifications();
+    expect(await adminDb()`select 1 from public.notifications where user_id = ${u.id} and development_id = ${r.id}`).toHaveLength(0);
+  });
+
+  it("users only ever read their own notifications through the app connection", async () => {
+    const u = await createUser("reader");
+    const rows = await withUser(u.id, (tx) => tx`select 1 from public.notifications`);
+    expect(rows).toHaveLength(0);
+    expect(randomUUID()).toBeTruthy();
+  });
+});

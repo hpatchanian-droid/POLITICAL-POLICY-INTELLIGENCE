@@ -1,20 +1,19 @@
+/** PDF rendering for reports (server-only). */
 import { Document, Link, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import { requireOrg } from "@/lib/auth/session";
-import { withUser } from "@/lib/db";
-import type { ReportContent } from "@/lib/reports";
-import { billStatusLabel, fmtDate, fmtDateTime, industryName, jurisdictionLabel, typeLabel } from "@/lib/format";
+import type { ReportContent } from "./reports";
+import { billStatusLabel, fmtDate, fmtDateTime, industryName, jurisdictionLabel, typeLabel } from "./format";
 
-export const runtime = "nodejs";
+type Params = { from: string; to: string; minPriority: string; scope: string };
 
 const s = StyleSheet.create({
-  page: { padding: 40, fontSize: 9.5, fontFamily: "Helvetica", color: "#111827", lineHeight: 1.4 },
+  page: { padding: 40, fontSize: 9.5, fontFamily: "Helvetica", color: "#111827" },
   eyebrow: { fontSize: 8, color: "#6b7280", textTransform: "uppercase", letterSpacing: 1 },
   h1: { fontSize: 18, fontFamily: "Helvetica-Bold", marginTop: 4 },
   meta: { fontSize: 8.5, color: "#4b5563", marginTop: 6 },
   rule: { borderBottomWidth: 1, borderBottomColor: "#e5e7eb", marginVertical: 12 },
   item: { marginBottom: 12 },
-  tags: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginBottom: 2 },
-  tag: { fontSize: 7, paddingHorizontal: 3, paddingVertical: 1, borderWidth: 0.5, borderColor: "#9ca3af", borderRadius: 2, color: "#374151" },
+  tags: { flexDirection: "row", flexWrap: "wrap", marginBottom: 2 },
+  tag: { fontSize: 7, marginRight: 4, marginBottom: 2, paddingHorizontal: 3, paddingVertical: 1, borderWidth: 0.5, borderColor: "#9ca3af", borderRadius: 2, color: "#374151" },
   title: { fontSize: 11, fontFamily: "Helvetica-Bold" },
   small: { fontSize: 8, color: "#4b5563" },
   label: { fontSize: 7, fontFamily: "Helvetica-Bold", textTransform: "uppercase" },
@@ -23,7 +22,7 @@ const s = StyleSheet.create({
 });
 const PRIORITY_COLOR: Record<string, string> = { critical: "#b91c1c", high: "#b45309", medium: "#1d4ed8", low: "#6b7280" };
 
-function ReportPdf({ title, c, p }: { title: string; c: ReportContent; p: { from: string; to: string; minPriority: string; scope: string } }) {
+export function ReportPdf({ title, c, p }: { title: string; c: ReportContent; p: Params }) {
   return (
     <Document title={title} author="Northline Policy Intelligence">
       <Page size="LETTER" style={s.page} wrap>
@@ -35,7 +34,7 @@ function ReportPdf({ title, c, p }: { title: string; c: ReportContent; p: { from
         <Text style={s.meta}>Industries: {c.profile.industries.map(industryName).join(", ") || "—"} · {c.counts.total} items</Text>
         <View style={s.rule} />
         {c.items.map((i, n) => (
-          <View key={i.id} style={s.item} wrap={false}>
+          <View key={i.id} style={s.item}>
             <View style={s.tags}>
               <Text style={[s.tag, { color: PRIORITY_COLOR[i.priority ?? "low"], borderColor: PRIORITY_COLOR[i.priority ?? "low"] }]}>{(i.priority ?? "unscored").toUpperCase()}</Text>
               <Text style={s.tag}>{jurisdictionLabel(i.jurisdiction_code)}</Text>
@@ -77,15 +76,7 @@ function ReportPdf({ title, c, p }: { title: string; c: ReportContent; p: { from
   );
 }
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const ctx = await requireOrg();
-  const { id } = await params;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response("Not found", { status: 404 });
-  const [r] = await withUser(ctx.user.userId, (tx) => tx`select * from public.reports where id = ${id} and organization_id = ${ctx.org.id}`);
-  if (!r) return new Response("Not found", { status: 404 });
-  const buf = await renderToBuffer(<ReportPdf title={r.title as string} c={r.content as ReportContent} p={r.params as never} />);
-  const filename = `${(r.title as string).replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-").slice(0, 60) || "report"}-${fmtDate(r.created_at as Date, { year: "numeric", month: "2-digit", day: "2-digit" }).replace(/\W/g, "")}.pdf`;
-  return new Response(new Uint8Array(buf), {
-    headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${filename}"`, "cache-control": "private, no-store" },
-  });
+
+export function renderReportPdf(title: string, c: ReportContent, p: Params): Promise<Buffer> {
+  return renderToBuffer(<ReportPdf title={title} c={c} p={p} />);
 }

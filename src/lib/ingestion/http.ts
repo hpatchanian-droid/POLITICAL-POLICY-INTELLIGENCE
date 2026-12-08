@@ -24,25 +24,45 @@ async function throttle(url: string) {
   lastRequestAt.set(host, Date.now());
 }
 
-function decode(buf: ArrayBuffer, contentType: string | null): string {
-  const bytes = new Uint8Array(buf);
-  let charset = /charset=([\w-]+)/i.exec(contentType ?? "")?.[1]?.toLowerCase();
+/** Counts well-formed UTF-8 multi-byte sequences and bytes that cannot be UTF-8. */
+function utf8Evidence(bytes: Uint8Array): { valid: number; invalid: number } {
+  let valid = 0, invalid = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b < 0x80) continue;
+    const len = b >= 0xf0 && b < 0xf8 ? 4 : b >= 0xe0 ? 3 : b >= 0xc2 && b < 0xe0 ? 2 : 0;
+    let ok = len > 0 && i + len <= bytes.length;
+    for (let k = 1; ok && k < len; k++) ok = (bytes[i + k] & 0xc0) === 0x80;
+    if (ok) { valid++; i += len - 1; } else invalid++;
+  }
+  return { valid, invalid };
+}
+
+/**
+ * Decodes a response body. A declared UTF-8 charset is honoured even if a stray invalid
+ * byte is present (it becomes U+FFFD) — falling back to windows-1252 for the whole
+ * document would corrupt every accented character and typographic quote. Undeclared
+ * bodies are treated as UTF-8 unless they are clearly a legacy single-byte encoding.
+ */
+export function decodeBody(buf: ArrayBuffer | Uint8Array, contentType: string | null): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let charset = /charset=["']?([\w-]+)/i.exec(contentType ?? "")?.[1]?.toLowerCase();
   if (!charset) {
     const head = new TextDecoder("latin1").decode(bytes.slice(0, 2048));
     charset = /<meta[^>]+charset=["']?([\w-]+)/i.exec(head)?.[1]?.toLowerCase()
       ?? /<\?xml[^>]+encoding=["']([\w-]+)/i.exec(head)?.[1]?.toLowerCase();
   }
-  if (!charset || charset === "utf-8" || charset === "utf8") {
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^﻿/, "");
-    } catch {
-      return new TextDecoder("windows-1252").decode(bytes);
-    }
+  const strip = (t: string) => t.replace(/^\uFEFF/, "");
+  if (charset === "utf-8" || charset === "utf8") return strip(new TextDecoder("utf-8").decode(bytes));
+  if (!charset) {
+    const { valid, invalid } = utf8Evidence(bytes);
+    if (invalid > 0 && invalid > valid) return new TextDecoder("windows-1252").decode(bytes);
+    return strip(new TextDecoder("utf-8").decode(bytes));
   }
   try {
-    return new TextDecoder(charset).decode(bytes).replace(/^﻿/, "");
+    return strip(new TextDecoder(charset).decode(bytes));
   } catch {
-    return new TextDecoder("utf-8").decode(bytes);
+    return strip(new TextDecoder("utf-8").decode(bytes));
   }
 }
 
@@ -60,7 +80,7 @@ export async function fetchText(url: string, opts: FetchOptions = {}): Promise<s
       const res = await fetch(url, { headers: { "user-agent": ua, accept }, signal: ctrl.signal, redirect: "follow" });
       if (res.status === 429 || res.status >= 500) throw new FetchError(`HTTP ${res.status}`, url, res.status);
       if (!res.ok) throw Object.assign(new FetchError(`HTTP ${res.status}`, url, res.status), { permanent: true });
-      return decode(await res.arrayBuffer(), res.headers.get("content-type"));
+      return decodeBody(await res.arrayBuffer(), res.headers.get("content-type"));
     } catch (e) {
       lastErr = e;
       if ((e as { permanent?: boolean }).permanent) break;

@@ -1,6 +1,7 @@
 /**
  * Usage: npm run ingest [-- <sourceId> ...]   (default: all enabled sources with connectors)
  *        npm run ingest -- --reclassify        (re-apply taxonomy + scoring to stored records)
+ *        npm run ingest -- <id> --refresh      (re-fetch detail pages rather than reusing stored copies)
  * Runs connectors, then recomputes relevance for changed developments and queues AI analysis.
  */
 import "dotenv/config";
@@ -23,7 +24,7 @@ async function main() {
   const changed: string[] = [];
   for (const id of ids) {
     console.log(`\n▶ ${id}`);
-    const r = await runSource(id, { trigger: "manual", log: (m) => console.log(`  ${m}`) });
+    const r = await runSource(id, { trigger: "manual", refresh: process.argv.includes("--refresh"), log: (m) => console.log(`  ${m}`) });
     console.log(`  ${r.status.toUpperCase()} fetched=${r.fetched} created=${r.created} updated=${r.updated} unchanged=${r.unchanged} errors=${r.errors.length} (${(r.durationMs / 1000).toFixed(1)}s)`);
     changed.push(...r.changedIds);
   }

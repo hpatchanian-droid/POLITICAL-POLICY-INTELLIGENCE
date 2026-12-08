@@ -20,6 +20,7 @@ export interface TopicMatch {
   score: number;
   terms: string[];
   fields: string[];
+  strength?: "primary" | "secondary";
 }
 
 export interface Classification {
@@ -78,13 +79,21 @@ export function classify(input: ClassificationInput): Classification {
         }
       }
     }
-    // Accept a topic on a title hit, on two or more distinct terms, or on strong repeated evidence.
-    // A single incidental term in long text is not enough.
+    if (!terms.size) continue;
+    // Primary: the topic appears in the title or official summary. Secondary: body text only —
+    // long releases mention many subjects in passing, so body-only evidence must be strong.
     const titleHit = hitFields.has("title") || hitFields.has("titleAlt");
-    if (titleHit || terms.size >= 2 || score >= 6) {
-      matches.push({ topic: topic.slug, score, terms: [...terms].slice(0, 8), fields: [...hitFields] });
+    const summaryHit = hitFields.has("summary");
+    const primary = titleHit || (summaryHit && (terms.size >= 2 || score >= 4));
+    const secondary = !primary && terms.size >= 3;
+    if (primary || secondary) {
+      matches.push({ topic: topic.slug, score, terms: [...terms].slice(0, 8), fields: [...hitFields], strength: primary ? "primary" : "secondary" });
     }
   }
+  // Keep secondary topics only when nothing primary was found, and then only the two strongest.
+  const primaryMatches = matches.filter((m) => m.strength === "primary");
+  if (primaryMatches.length) matches.splice(0, matches.length, ...primaryMatches);
+  else matches.splice(0, matches.length, ...matches.sort((a, b) => b.score - a.score).slice(0, 2));
 
   const industryReasons: Record<string, string[]> = {};
   const addIndustry = (slug: IndustrySlug, reason: string) => {
@@ -104,7 +113,7 @@ export function classify(input: ClassificationInput): Classification {
       for (const t of hint.topics) {
         if (!topicSet.has(t)) {
           topicSet.add(t);
-          matches.push({ topic: t, score: 1, terms: [], fields: ["institution"] });
+          matches.push({ topic: t, score: 1, terms: [], fields: ["institution"], strength: "primary" });
         }
       }
     }

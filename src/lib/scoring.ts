@@ -78,10 +78,18 @@ export interface RelevanceDevelopment {
   lastChangedAt?: Date | null;
   type: string;
   status?: string | null;
+  /** Why each industry was assigned (topic:… or institution:…), from classification. */
+  industryReasons?: Record<string, string[]> | null;
+  /** Topics found only in the body text (not title/summary) — weaker evidence. */
+  secondaryTopics?: string[] | null;
 }
 
+export const CRITICAL_THRESHOLD = 75;
+export const CRITICAL_MIN_SIGNIFICANCE = 45;
+const SUBJECT_CAP = 50;
+
 export function priorityFor(score: number): Priority {
-  if (score >= 75) return "critical";
+  if (score >= CRITICAL_THRESHOLD) return "critical";
   if (score >= 55) return "high";
   if (score >= 35) return "medium";
   return "low";
@@ -95,43 +103,63 @@ export function computeRelevance(
   const reasons: Reason[] = [];
   const add = (factor: string, label: string, points: number) => reasons.push({ factor, label, points });
 
+  // Subject match. Industry, topic and keyword signals are correlated (industries are
+  // derived from topics; keywords often repeat topic terms), so their sum is capped.
+  const secondary = new Set(d.secondaryTopics ?? []);
   const industryHits = d.industries.filter((i) => p.industries.includes(i));
   if (industryHits.length) {
     const names = industryHits.map((i) => INDUSTRY_BY_SLUG[i as IndustrySlug]?.name ?? i).join(", ");
-    add("industry", `Concerns your industry: ${names}`, 30);
+    // Evidence strength: subject in title/summary > subject only in full text > issuing department only.
+    const reasonsFor = (i: string) => d.industryReasons?.[i] ?? ["topic:"];
+    const topicReasons = industryHits.flatMap((i) => reasonsFor(i).filter((r) => r.startsWith("topic:")));
+    if (!d.industryReasons || topicReasons.some((r) => r === "topic:" || !secondary.has(r.slice(6)))) add("industry", `Concerns your industry: ${names}`, 25);
+    else if (topicReasons.length) add("industry", `Full text touches on your industry: ${names}`, 12);
+    else add("industry", `Issued by a department responsible for your industry (${names})`, 12);
   }
   const topicHits = d.topics.filter((t) => p.topics.includes(t));
   if (topicHits.length) {
     const names = topicHits.map((t) => TOPIC_BY_SLUG[t]?.name ?? t).join(", ");
-    add("topic", `Matches your tracked topics: ${names}`, Math.min(30, 18 + 6 * (topicHits.length - 1)));
+    if (topicHits.every((t) => secondary.has(t))) add("topic", `Full text discusses your tracked topics: ${names}`, 8);
+    else add("topic", `Matches your tracked topics: ${names}`, Math.min(25, 15 + 5 * (topicHits.length - 1)));
   }
-  const kw = matchKeywords(p.keywords, { title: d.title, titleAlt: d.titleAlt, summary: d.summary, body: d.body, institution: d.institution });
-  if (kw.length) add("keyword", `Mentions your keywords: ${kw.slice(0, 5).map((k) => `“${k}”`).join(", ")}`, 25);
+  const kwHead = matchKeywords(p.keywords, { title: d.title, titleAlt: d.titleAlt, summary: d.summary, institution: d.institution });
+  const kwBody = kwHead.length ? [] : matchKeywords(p.keywords, { title: "", body: d.body });
+  if (kwHead.length) add("keyword", `Title or summary mentions your keywords: ${kwHead.slice(0, 5).map((k) => `“${k}”`).join(", ")}`, 20);
+  else if (kwBody.length) add("keyword", `Full text mentions your keywords: ${kwBody.slice(0, 5).map((k) => `“${k}”`).join(", ")}`, 10);
+  const subjectPoints = reasons.reduce((s, r) => s + r.points, 0);
+  if (subjectPoints > SUBJECT_CAP) add("overlap", "Overlapping subject signals counted once (subject match capped)", SUBJECT_CAP - subjectPoints);
 
-  const subjectMatch = industryHits.length > 0 || topicHits.length > 0 || kw.length > 0;
+  const subjectMatch = industryHits.length > 0 || topicHits.length > 0 || kwHead.length > 0 || kwBody.length > 0;
 
   if (p.jurisdictions.includes(d.jurisdictionCode)) {
-    add("jurisdiction", d.jurisdictionCode === "CA" ? "Federal measure — you monitor federal developments" : "In a jurisdiction you operate in", 12);
+    add("jurisdiction", d.jurisdictionCode === "CA" ? "Federal measure — you monitor federal developments" : "In a jurisdiction you operate in", 8);
   } else if (d.jurisdictionCode === "CA") {
-    add("jurisdiction", "Federal measure — applies across Canada, including your jurisdictions", 6);
+    add("jurisdiction", "Federal measure — applies across Canada, including your jurisdictions", 4);
   } else {
     add("jurisdiction", "Outside your selected jurisdictions", -15);
   }
 
-  const sig = Math.round(d.significance * 0.3);
-  if (sig) add("significance", `Regulatory/legislative significance ${d.significance}/100`, sig);
+  // Intrinsic weight: binding regulations and advancing government bills outweigh announcements.
+  const sig = Math.round(d.significance * 0.35);
+  if (sig) add("significance", `Legal/regulatory significance ${d.significance}/100`, sig);
 
   if (d.deadlineAt && d.deadlineAt > now) {
     const days = Math.ceil((d.deadlineAt.getTime() - now.getTime()) / 86400000);
-    if (days <= 7) add("urgency", `Deadline in ${days} day${days === 1 ? "" : "s"}`, 15);
-    else if (days <= 30) add("urgency", `Deadline in ${days} days`, 10);
-    else add("urgency", `Open for comment until ${d.deadlineAt.toISOString().slice(0, 10)}`, 4);
+    if (days <= 7) add("urgency", `Deadline in ${days} day${days === 1 ? "" : "s"}`, 12);
+    else if (days <= 30) add("urgency", `Deadline in ${days} days`, 8);
+    else add("urgency", `Open for comment until ${d.deadlineAt.toISOString().slice(0, 10)}`, 3);
   }
   if (d.lastChangedAt && now.getTime() - d.lastChangedAt.getTime() < 7 * 86400000) {
-    add("recency", "Changed in the last 7 days", 5);
+    add("recency", "Changed in the last 7 days", 3);
   }
   if (d.type === "bill" && ["defeated", "not_proceeded", "died_on_order_paper", "pro_forma"].includes(d.status ?? "")) {
     add("stage", "Bill is no longer advancing", -15);
+  }
+
+  // "Critical" is reserved for items with legal or regulatory force (or close to it).
+  const pre = reasons.reduce((s, r) => s + r.points, 0);
+  if (pre >= CRITICAL_THRESHOLD && d.significance < CRITICAL_MIN_SIGNIFICANCE) {
+    add("gate", "Announcements and notices without legal force are capped at High", CRITICAL_THRESHOLD - 1 - pre);
   }
 
   let score = reasons.reduce((s, r) => s + r.points, 0);

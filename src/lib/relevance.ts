@@ -10,6 +10,8 @@ interface DevRow {
   id: string; title: string; title_alt: string | null; summary: string | null; body: string | null;
   institution_name: string | null; jurisdiction_code: string; industries: string[]; topics: string[];
   significance: number; deadline_at: Date | null; last_changed_at: Date | null; type: string; status: string | null;
+  industry_reasons: Record<string, string[]> | null;
+  secondary_topics: string[];
 }
 
 export async function recomputeRelevance(opts: { orgIds?: string[]; developmentIds?: string[] } = {}): Promise<number> {
@@ -22,7 +24,9 @@ export async function recomputeRelevance(opts: { orgIds?: string[]; developmentI
 
   const devs = await sql<DevRow[]>`
     select id, title, title_alt, summary, left(body_text, 15000) as body, institution_name, jurisdiction_code,
-           industries, topics, significance, deadline_at, last_changed_at, type, status
+           industries, topics, significance, deadline_at, last_changed_at, type, status,
+           classification->'industryReasons' as industry_reasons,
+           (select coalesce(array_agg(m->>'topic'), '{}') from jsonb_array_elements(coalesce(classification->'matches', '[]'::jsonb)) m where m->>'strength' = 'secondary') as secondary_topics
     from public.developments
     where not is_demo and ${opts.developmentIds ? sql`id = any(${opts.developmentIds})` : sql`true`}`;
 
@@ -35,6 +39,7 @@ export async function recomputeRelevance(opts: { orgIds?: string[]; developmentI
         title: d.title, titleAlt: d.title_alt, summary: d.summary, body: d.body, institution: d.institution_name,
         jurisdictionCode: d.jurisdiction_code, industries: d.industries, topics: d.topics, significance: d.significance,
         deadlineAt: d.deadline_at, lastChangedAt: d.last_changed_at, type: d.type, status: d.status,
+        industryReasons: d.industry_reasons, secondaryTopics: d.secondary_topics,
       }, profile, now);
       return { development_id: d.id, score: r.score, priority: r.priority, reasons: JSON.stringify(r.reasons) };
     });

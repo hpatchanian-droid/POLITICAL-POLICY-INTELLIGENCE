@@ -51,10 +51,14 @@ export interface QcDetail {
 
 export function parseQcBillDetail(html: string): QcDetail {
   const $ = cheerio.load(html);
-  const authorBlock = cleanText($("h3:contains('Auteur')").first().next("table").text());
-  const [author, authorRole] = authorBlock.split(/\s*,\s*/, 2).length > 1
-    ? [authorBlock.split(",").slice(0, 2).join(",").trim(), authorBlock.split(",").slice(2).join(",").trim() || null]
-    : [authorBlock || null, null];
+  // The author table lists "Name, First" then the role; after a cabinet change it adds
+  // "Nouvel auteur" followed by the current author — the current one is what matters.
+  const authorLines = cleanText($("h3:contains('Auteur')").first().next("table").text())
+    .split(/\n+/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const changeAt = authorLines.findIndex((l) => /^nouvel auteur/i.test(l));
+  const a = changeAt >= 0 ? authorLines.slice(changeAt + 1) : authorLines;
+  const author = a[0] ?? null;
+  const authorRole = a[1] && !/^date de changement/i.test(a[1]) ? a[1] : null;
 
   const stages: QcDetail["stages"] = [];
   const documents: NormalizedReference[] = [];

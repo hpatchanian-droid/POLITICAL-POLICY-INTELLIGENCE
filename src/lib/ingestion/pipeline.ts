@@ -80,7 +80,9 @@ function snapshot(r: NormalizedRecord) {
   return JSON.parse(JSON.stringify(r));
 }
 
-export async function upsertRecord(tx: Tx, sourceId: string, r: NormalizedRecord): Promise<UpsertOutcome> {
+export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRecord): Promise<UpsertOutcome> {
+  // Titles are single-line display strings regardless of how the source wraps them.
+  const r: NormalizedRecord = { ...input, title: input.title?.replace(/\s+/g, " ").trim(), titleAlt: input.titleAlt?.replace(/\s+/g, " ").trim() ?? null };
   if (!r.externalId || !r.title || !r.sourceUrl) throw new Error("record missing externalId/title/sourceUrl");
   if (!/^https:\/\//.test(r.sourceUrl)) throw new Error(`source URL must be https: ${r.sourceUrl}`);
 
@@ -186,7 +188,7 @@ export interface RunResult {
 
 export async function runSource(
   sourceId: string,
-  opts: { trigger?: string; maxDetailFetches?: number; log?: (m: string) => void } = {},
+  opts: { trigger?: string; maxDetailFetches?: number; log?: (m: string) => void; /** Re-fetch detail pages instead of reusing stored copies (e.g. after a parser fix). */ refresh?: boolean } = {},
 ): Promise<RunResult> {
   const sql = adminDb();
   const connector = getConnector(sourceId);
@@ -202,7 +204,7 @@ export async function runSource(
   let fatal: string | null = null;
 
   const ctx: ConnectorContext = {
-    knownHashes: new Map(known.map((k) => [k.external_id as string, k.content_hash as string])),
+    knownHashes: opts.refresh ? new Map() : new Map(known.map((k) => [k.external_id as string, k.content_hash as string])),
     loadRaw: async (externalId) => {
       const [r] = await sql`select raw from public.developments where source_id = ${sourceId} and external_id = ${externalId}`;
       return r?.raw ?? null;
