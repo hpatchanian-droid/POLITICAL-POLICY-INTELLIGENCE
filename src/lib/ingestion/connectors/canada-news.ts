@@ -28,6 +28,13 @@ const TYPES = [
   { key: "statements", label: "Statement" },
 ];
 
+/** Validates a feed response from the Canada.ca news API and returns its entries. */
+export function parseFeed(json: unknown): z.infer<typeof Feed>["feed"]["entry"] {
+  const parsed = Feed.safeParse(json);
+  if (!parsed.success) throw new Error(`unexpected feed shape: ${parsed.error.issues[0]?.message}`);
+  return parsed.data.feed.entry;
+}
+
 export function parseArticle(html: string) {
   const $ = cheerio.load(html);
   const meta = (n: string) => $(`meta[name="${n}"]`).attr("content")?.trim() || null;
@@ -51,9 +58,7 @@ export const canadaNewsConnector: Connector = {
       const url = `https://api.io.canada.ca/io-server/gc/news/en/v2?type=${t.key}&sort=publishedDate&orderBy=desc&pick=${pick}&format=json`;
       let entries: z.infer<typeof Feed>["feed"]["entry"];
       try {
-        const parsed = Feed.safeParse(await fetchJson(url));
-        if (!parsed.success) throw new Error(`unexpected feed shape: ${parsed.error.issues[0]?.message}`);
-        entries = parsed.data.feed.entry;
+        entries = parseFeed(await fetchJson(url));
         anyOk = true;
       } catch (e) {
         ctx.reportError({ url, message: (e as Error).message });

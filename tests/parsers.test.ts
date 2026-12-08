@@ -5,6 +5,8 @@ import { detectCurrentSession, normalizeQcBill, parseQcBillDetail, parseQcBillLi
 import { normalizeBill } from "@/lib/ingestion/connectors/legisinfo";
 import { parseQcNewsRss } from "@/lib/ingestion/connectors/qc-news";
 import { parseQcGazetteIssue, parseQcGazetteList, qcGazetteType } from "@/lib/ingestion/connectors/qc-gazette";
+import { parseArticle, parseFeed } from "@/lib/ingestion/connectors/canada-news";
+import { extractPlaces } from "@/lib/geo/places";
 import { fixture, fixtureBytes } from "./helpers";
 
 // Fixtures are real pages saved from the official sites on 2026-12-08.
@@ -174,3 +176,38 @@ describe("Gazette officielle du Québec, Partie 2", () => {
     expect(qcGazetteType("Rubrique inconnue").type).toBe("notice");
   });
 });
+
+// Saved with the connector's own HTTP client (robots.txt honoured), because canada.ca
+// refused the generic page-saving tool.
+describe("Government of Canada news (Canada.ca)", () => {
+  it("parses the news API feed", () => {
+    const entries = parseFeed(JSON.parse(fixture("canada-news-feed.json")));
+    expect(entries).toHaveLength(5);
+    for (const e of entries) {
+      expect(e.link).toMatch(/^https:\/\/www\.canada\.ca\/en\/.+\/news\/\d{4}\/\d{2}\/.+\.html$/);
+      expect(e.title.length).toBeGreaterThan(10);
+      expect(Number.isNaN(Date.parse(e.publishedDate))).toBe(false);
+    }
+  });
+
+  it("rejects an unexpected feed shape instead of guessing", () => {
+    expect(() => parseFeed({ items: [] })).toThrow(/unexpected feed shape/);
+  });
+
+  it("reads the department, type and text of a release, without page chrome", () => {
+    const a = parseArticle(html("canada-news-article.html"));
+    expect(a.department).toBe("Housing, Infrastructure and Communities Canada");
+    expect(a.docType).toBe("news releases");
+    expect(a.body).toMatch(/Edmonton, Alberta, December 4, 2026/);
+    expect(a.body).toMatch(/Build Canada Homes/);
+    expect(a.body).not.toMatch(/<script|function\s*\(/);
+    expect(a.body).not.toMatch(/Date modified/);
+  });
+
+  it("finds the release's dateline and the places it names", () => {
+    const a = parseArticle(html("canada-news-article.html"));
+    const places = extractPlaces({ title: "Build Canada Homes announces Builders for Griesbach's Direct Build sites", body: a.body, sourceId: "ca-news" });
+    expect(places[0]).toMatchObject({ mention: "dateline", place: { name: "Edmonton" } });
+  });
+});
+

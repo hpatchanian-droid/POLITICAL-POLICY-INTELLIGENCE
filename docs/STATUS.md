@@ -13,7 +13,7 @@ Nothing in this list is claimed as working unless a test or a manual run exercis
 |---|---|
 | `npm run typecheck` (tsc, strict) | Pass, 0 errors |
 | `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
-| `npm test` (Vitest, against real Postgres 16, UTF8) | **13 files, 134 tests, all passing** |
+| `npm test` (Vitest, against real Postgres 16, UTF8) | **13 files, 138 tests, all passing** |
 | `npm run build` (Next.js production build) | Pass |
 | `npm run e2e` (Playwright against `next start`) | **21/21 steps passing** |
 | Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
@@ -28,7 +28,7 @@ Test suites:
 | `scoring` | Relevance reasons, caps, the critical gate, the high gate for administrative instruments, jurisdiction and keyword weighting |
 | `decode` | Charset decoding (stray invalid byte, legacy encodings, BOM) |
 | `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
-| `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index) |
+| `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index, Canada.ca news API feed and a news release). The Canada.ca pages were saved with the connector's own HTTP client after canada.ca refused a generic page-saving tool |
 | `qc-gazette-text` | Text extraction from **real Gazette officielle du Québec PDFs** (a draft regulation, a regulation and a ministerial order): header removal, hyphenation, comment period, coming into force, enabling act, notice purpose; a PDF that forbids copying yields no text |
 | `pipeline` | Insert, version and typed change detection; places named in the text stored and replaced when the text changes; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
 | `geo-places` | Place extraction: federal and Québec datelines, seat-of-government datelines skipped, municipal designations (English and French), "Place, Province" pairs; no false matches on province lists, mailing addresses, signing lines, institutions, ridings, portfolios or agreements; linear time on long capitalized text; gazetteer and map-data integrity (13 provinces and territories, >1,000 Québec municipalities, 17 regions, coordinates inside Canada); projection and zoomed views |
@@ -194,8 +194,6 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
 - **Municipal coverage.** None. Montréal is listed only as a planned source, and the product
   does not claim municipal coverage anywhere.
 - **Provinces other than Quebec.** None.
-- **Canada.ca news has no saved fixture.** The connector is verified by live runs only,
-  because canada.ca rejected the tool used to save fixture pages.
 - **No demo dataset.** The `is_demo` flag and the DEMO labeling exist, but no demo records
   were created. The feed contains only real ingested records.
 - **No legal pages.** Terms of service, privacy policy and a data-processing agreement
