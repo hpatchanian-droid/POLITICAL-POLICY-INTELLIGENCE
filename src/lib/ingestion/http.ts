@@ -1,8 +1,11 @@
 /**
  * Polite HTTP client for official sources: identifies itself, enforces a
- * per-host minimum interval, times out, retries transient failures with
- * backoff, and decodes legacy charsets used by some government sites.
+ * per-host minimum interval, obeys robots.txt, times out, retries transient
+ * failures with backoff (honouring Retry-After), and decodes legacy charsets
+ * used by some government sites.
  */
+import { robotsAllows } from "./robots";
+
 const lastRequestAt = new Map<string, number>();
 const MIN_INTERVAL_MS = Number(process.env.INGEST_MIN_INTERVAL_MS ?? 400);
 
@@ -68,23 +71,43 @@ export function decodeBody(buf: ArrayBuffer | Uint8Array, contentType: string | 
 
 export interface FetchOptions { timeoutMs?: number; retries?: number; accept?: string }
 
+/** Parses a Retry-After header (seconds or HTTP date) into milliseconds, capped at 2 minutes. */
+export function retryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const secs = Number(header);
+  const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(header) - Date.now();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  return Math.min(ms, 120_000);
+}
+
 export async function fetchText(url: string, opts: FetchOptions = {}): Promise<string> {
   const { timeoutMs = 30000, retries = 2, accept = "*/*" } = opts;
   const ua = process.env.INGEST_USER_AGENT ?? "NorthlinePolicyIntelligence/0.1 (official-source monitoring)";
+  const throttledFetch: typeof fetch = async (input, init) => {
+    await throttle(String(input));
+    return fetch(input, init);
+  };
+  if (!(await robotsAllows(url, ua, throttledFetch))) {
+    throw new FetchError("Disallowed by the site's robots.txt (or robots.txt temporarily unavailable)", url);
+  }
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     await throttle(url);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let waitMs: number | null = null;
     try {
       const res = await fetch(url, { headers: { "user-agent": ua, accept }, signal: ctrl.signal, redirect: "follow" });
-      if (res.status === 429 || res.status >= 500) throw new FetchError(`HTTP ${res.status}`, url, res.status);
+      if (res.status === 429 || res.status >= 500) {
+        waitMs = retryAfterMs(res.headers.get("retry-after"));
+        throw new FetchError(`HTTP ${res.status}`, url, res.status);
+      }
       if (!res.ok) throw Object.assign(new FetchError(`HTTP ${res.status}`, url, res.status), { permanent: true });
       return decodeBody(await res.arrayBuffer(), res.headers.get("content-type"));
     } catch (e) {
       lastErr = e;
       if ((e as { permanent?: boolean }).permanent) break;
-      if (attempt < retries) await sleep(1000 * 2 ** attempt);
+      if (attempt < retries) await sleep(waitMs ?? 1000 * 2 ** attempt);
     } finally {
       clearTimeout(timer);
     }

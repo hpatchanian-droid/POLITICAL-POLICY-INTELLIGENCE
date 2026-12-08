@@ -5,7 +5,8 @@
  * Exercises: landing → register → onboarding → dashboard → feed filters → detail
  * (save, track) → legislation → search + saved search → watchlist keyword →
  * settings (profile save, notification prefs, invite) → report + PDF → sources →
- * alerts → sign out → sign in → tenant isolation (second user cannot read the first's report).
+ * alerts → sign out → sign in → tenant isolation (second user cannot read the first's report)
+ * → that user accepts an invitation and switches between both organizations.
  */
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -69,6 +70,7 @@ const stamp = Date.now();
 const userA = { name: "E2E Owner", email: `owner+${stamp}@e2e.test`, password: "correct-horse-battery-1", company: `E2E Construction ${stamp}` };
 let developmentUrl = "";
 let reportUrl = "";
+let inviteUrl = "";
 
 try {
   console.log(`E2E against ${BASE}`);
@@ -165,9 +167,11 @@ try {
   });
 
   await step("settings: invite member (email not configured → link shown)", async () => {
-    await page.fill("input[name=email][placeholder*=colleague]", `analyst+${stamp}@e2e.test`);
+    await page.fill("input[name=email][placeholder*=colleague]", `other+${stamp}@e2e.test`);
     await page.getByRole("button", { name: "Send invitation" }).click();
     await expectText(page, "/invite/");
+    inviteUrl = /https?:\/\/\S+\/invite\/[A-Za-z0-9_-]+/.exec(await page.locator("body").innerText())?.[0] ?? "";
+    if (!inviteUrl) throw new Error("invitation link not found on page");
     await shot(page, "07-settings");
   });
 
@@ -215,7 +219,7 @@ try {
     await page.waitForURL(`${BASE}/app`);
   });
 
-  await step("tenant isolation: another org cannot open the report", async () => {
+  await step("tenant isolation, then invitation acceptance + organization switch", async () => {
     const ctx2 = await browser.newContext();
     const p2 = await ctx2.newPage();
     await register(p2, { name: "Other Org", email: `other+${stamp}@e2e.test`, password: "another-password-9", company: `Other Co ${stamp}` });
@@ -224,6 +228,26 @@ try {
     if (r.status() !== 404 && !/not found|could not be found/i.test(txt)) throw new Error(`report visible to other org (status ${r.status()})`);
     const pdfStatus = await p2.evaluate(async (u) => (await fetch(u)).status, `${reportUrl}/pdf`);
     if (pdfStatus !== 404) throw new Error(`PDF visible to other org (status ${pdfStatus})`);
+
+    // Same user now accepts the invitation into the first organization, then switches between both.
+    await p2.goto(inviteUrl.replace(/^https?:\/\/[^/]+/, BASE));
+    await p2.getByRole("button", { name: "Accept and join" }).click();
+    await p2.waitForURL(`${BASE}/app`);
+    const sidebar = p2.locator("aside");
+    const activeOrg = async () => (await sidebar.innerText()).split("\n").find((l) => l.startsWith("E2E Construction") || l.startsWith("Other Co"));
+    const switchTo = async (name) => {
+      await sidebar.getByText("Switch organization").click();
+      await sidebar.getByRole("button", { name: new RegExp(name) }).click();
+      let now;
+      for (let i = 0; i < 40 && (now = await activeOrg()) !== name; i++) await p2.waitForTimeout(250);
+      if (now !== name) throw new Error(`active organization is "${now}", expected "${name}"`);
+    };
+    const orgA = `E2E Construction ${stamp}`, orgB = `Other Co ${stamp}`;
+    if ((await activeOrg()) === orgA) { await switchTo(orgB); await switchTo(orgA); }
+    else { await switchTo(orgA); await switchTo(orgB); await switchTo(orgA); }
+    // As a member of the first organization (via the invitation), the report is now visible.
+    const r2 = await p2.goto(reportUrl);
+    if (r2.status() !== 200) throw new Error(`report not visible after joining (status ${r2.status()})`);
     await ctx2.close();
   });
 

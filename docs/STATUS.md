@@ -1,0 +1,158 @@
+# Status — 2026-12-08
+
+This document separates three things:
+- what is built **and tested**
+- what is built but **could not be tested** in this environment
+- what is **not built**
+
+Nothing in this list is claimed as working unless a test or a manual run exercised it.
+
+## Test results (2026-12-08)
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` (tsc, strict) | Pass, 0 errors |
+| `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
+| `npm test` (Vitest, against real Postgres 16) | **10 files, 88 tests, all passing** |
+| `npm run build` (Next.js production build) | Pass |
+| `npm run e2e` (Playwright against `next start`) | **18/18 steps passing** |
+| Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
+| Live ingestion, all 5 operational sources | Success, 0 errors; robots.txt enforced; re-runs report records unchanged |
+
+Test suites:
+
+| Suite | Covers |
+|---|---|
+| `status` | Federal and Quebec bill-status normalization (royal assent ≠ in force, died on the Order Paper, outside order of precedence) |
+| `classify` | Topic and industry classification, primary vs secondary topics, French terms |
+| `scoring` | Relevance reasons, caps, the critical gate, jurisdiction and keyword weighting |
+| `decode` | Charset decoding (stray invalid byte, legacy encodings, BOM) |
+| `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
+| `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale) |
+| `pipeline` | Insert, version and typed change detection; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
+| `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change |
+| `rls` | Cross-organization isolation for reads and writes, role restrictions, profile column restrictions, invitations bound to the invitee's email |
+| `auth` | Local sign-up and sign-in, session verification and tampering, reset tokens, rate limiting |
+
+The e2e steps cover:
+- the landing page
+- auth redirect, registration and onboarding
+- dashboard and feed filters
+- detail-page panel separation
+- save, track and keyword watchlist
+- French search and saved search
+- regulatory page
+- profile save, which recomputes relevance
+- notification preferences
+- member invitation
+- report and PDF download
+- sources and alerts pages
+- sign out and sign in
+- another organization getting a 404 on a report and its PDF
+- that user then accepting an invitation and switching between both organizations
+
+## Complete and tested
+
+- **Official-source ingestion with real data.** The local database holds 701 developments:
+  606 federal and 95 Quebec.
+
+  | Source | Records |
+  |---|---|
+  | LEGISinfo bills (federal) | 208 |
+  | Canada Gazette Part I | 120 |
+  | Canada Gazette Part II | 96 |
+  | Government of Canada news | 180 |
+  | Assemblée nationale du Québec bills (current and previous session) | 95 |
+
+  The client sends an honest User-Agent and throttles requests per host. It honours
+  robots.txt and `Retry-After`, and decodes charsets correctly.
+- **Change detection.** Each change creates a version snapshot and typed change records
+  (status, stage, deadline, effective date, title, content).
+- **Legislation tracker.** Status is normalized while the source's own wording is kept and
+  shown. Royal assent, coming-into-force and dead-bill handling are conservative.
+- **Regulatory monitoring.** Proposed regulations with comment deadlines (Part I), final
+  regulations (Part II), and a reminder on the regulatory page that a registered regulation
+  is not necessarily in force.
+- **Explainable relevance ranking.** Each organization's score comes with point-by-point
+  reasons. For a construction profile: 7 critical, 51 high, 92 medium and 551 low out of
+  701.
+- **Detail pages.** The three panels are visibly separate:
+  - **VERIFIED FACTS**
+  - **AI ANALYSIS**: shows its honest state when not configured, not in plan, failed or stale
+  - **POTENTIAL IMPLICATIONS**
+
+  Detail pages also show the timeline, votes, related items, classification evidence and
+  change history.
+- **Search and saved searches.** Full-text search in English and French, plus filters.
+- **Auth and tenancy.**
+  - Local auth provider.
+  - Organizations with owner, admin, analyst and viewer roles.
+  - Invitations (copy-link when email is off) and an organization switcher.
+  - Onboarding with industries, topics, keywords and jurisdictions.
+- **Security.** RLS isolation, rate limiting, audit log, `CRON_SECRET`-protected jobs and
+  safe redirect handling.
+- **In-app alerts.**
+  - New items and changes, deadline reminders and saved-search matches.
+  - No duplicates: dedupe keys protected by a unique index, verified across repeated runs.
+- **Email pipeline up to the provider.** Messages go through the outbox; realtime emails and
+  daily/weekly digests follow each user's preferences, and `emailed_at` prevents re-sends.
+- **Reports.** Immutable snapshots with an HTML view and PDF export.
+- **Plan entitlements.** Enforced in server actions: tracked items, saved searches, members,
+  AI, reports, realtime alerts and industries. The code contains no prices.
+- **Landing page.**
+  - Counts come live from the database. Coverage is listed honestly, with planned sources
+    marked "planned".
+  - Plans are shown without prices.
+  - No testimonials, partners or performance statistics.
+  - A not-legal-advice disclaimer.
+
+## Built but not verified against the live third-party service
+
+Each of these is implemented and type-checked, and its local logic is tested. None has run
+against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-post-deploy-checklist).
+
+| Area | What was tested | What was not |
+|---|---|---|
+| AI analysis (Anthropic) | Prompt building, injection safeguards, schema validation, citation verification, storage and versioning, re-queue on change, using a mock provider | No live API call was made: no key was available. The structured-output request shape has not been exercised against the API. |
+| Supabase Auth | The local provider, the shared `auth.users` model, RLS through `withUser` (the same claims mechanism Supabase uses) | Sign-up, confirmation, `/auth/callback` and password reset against a real Supabase project |
+| Email (Resend) | The outbox, dedupe and digest scheduling; sends recorded as `skipped` without a key | Actual delivery and rendering in mail clients |
+| Stripe | Plan and price mapping logic, entitlement enforcement, the UI's "not configured" state | Checkout, Customer Portal and webhook signature verification with a real account |
+| Vercel Cron | The routes, called directly with and without the secret | Scheduled invocation on Vercel. Hobby-plan schedule limits apply; see DEPLOYMENT.md. |
+
+## Not built (incomplete)
+
+- **Quebec sources beyond bills.** The *Gazette officielle du Québec* (published as PDF)
+  and Gouvernement du Québec news are registered as `planned` and shown as planned. They are
+  **not** ingested. Quebec coverage today is Assemblée nationale bills only.
+- **Municipal coverage.** None. Montréal is listed only as a planned source, and the product
+  does not claim municipal coverage anywhere.
+- **Provinces other than Quebec.** None.
+- **Canada.ca news has no saved fixture.** The connector is verified by live runs only,
+  because canada.ca rejected the tool used to save fixture pages.
+- **No demo dataset.** The `is_demo` flag and the DEMO labeling exist, but no demo records
+  were created. The feed contains only real ingested records.
+- **No legal pages.** Terms of service, privacy policy and a data-processing agreement
+  are still to be written, with counsel, before commercial launch. The plans section on the
+  landing page has no prices by design; pricing is a business decision.
+- **No bill-text diffing.** Changes are detected at the record level: status, stage, dates
+  and summary text. There is no clause-by-clause comparison between bill versions.
+- **No automatic retry for failed emails beyond the next cycle.** A failed realtime alert
+  email is retried on the next notify run. A failed digest waits for the next digest period.
+- **No observability stack.** Errors appear in ingestion runs, the Sources page and the
+  server logs. No external error tracking or metrics are integrated.
+- **Accessibility and mobile.** The app uses semantic HTML. On a phone-sized screen the
+  dashboard fits without horizontal scrolling and has its own navigation strip (checked on
+  an iPhone 13 viewport). No formal accessibility audit has been done.
+
+## Data-quality issues found and fixed during QA
+
+- **Mojibake.** 159 Gazette records were corrupted because one invalid byte triggered a
+  whole-document fallback to windows-1252. Fixed in `decodeBody`, then re-ingested; 0
+  corrupted records remain.
+- **Junk records.** 18 Gazette section headings had been parsed as records. The parser was
+  fixed and the records removed.
+- **Bad Quebec author names.** Five Quebec bills showed "Nouvel auteur" as the author. The
+  parser was fixed.
+- **Over-ranking.** 80+ items ranked "critical" for one profile. Fixed by recalibrating the
+  scoring (primary vs secondary topics, an overlap cap and a significance gate for
+  critical).

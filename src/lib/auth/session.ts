@@ -34,6 +34,8 @@ export interface OrgContext {
   org: { id: string; name: string; plan: "starter" | "professional" | "enterprise"; industry: string | null; subscription_status: string };
   role: OrgRole;
   fullName: string | null;
+  /** Every organization the user belongs to (for the organization switcher). */
+  memberships: { id: string; name: string; role: OrgRole }[];
 }
 
 /** Resolves the active organization membership; sends users without one to onboarding. */
@@ -55,6 +57,7 @@ export const requireOrg = cache(async (): Promise<OrgContext> => {
     org: { id: r.id as string, name: r.name as string, plan: r.plan as OrgContext["org"]["plan"], industry: r.industry as string | null, subscription_status: r.subscription_status as string },
     role: r.role as OrgRole,
     fullName: r.full_name as string | null,
+    memberships: rows.map((m) => ({ id: m.id as string, name: m.name as string, role: m.role as OrgRole })),
   };
 });
 

@@ -220,8 +220,9 @@ export async function requestAnalysisAction(developmentId: string): Promise<Resu
 
 export async function switchOrganizationAction(orgId: string) {
   const ctx = await requireOrg();
-  if (!uuid.safeParse(orgId).success) return;
+  if (!uuid.safeParse(orgId).success || !ctx.memberships.some((m) => m.id === orgId)) return;
   await withUser(ctx.user.userId, (tx) => tx`update public.profiles set active_organization_id = ${orgId} where id = ${ctx.user.userId}`);
+  revalidatePath("/app", "layout");
   redirect("/app");
 }
 

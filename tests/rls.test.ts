@@ -37,6 +37,13 @@ describe("organization isolation (RLS)", () => {
     for (const [table, rows] of Object.entries(seen)) expect(rows, table).toHaveLength(0);
   });
 
+  it("organization listings only return the caller's own organizations", async () => {
+    const forA = await withUser(A.id, (tx) => tx`select id from public.organizations`);
+    const forB = await withUser(B.id, (tx) => tx`select id from public.organizations`);
+    expect(forA.map((r) => r.id)).toEqual([orgA]);
+    expect(forB.map((r) => r.id)).toEqual([orgB]);
+  });
+
   it("a user cannot write into another organization", async () => {
     await expect(withUser(B.id, (tx) => tx`insert into public.tracked_items (organization_id, created_by, kind, value) values (${orgA}, ${B.id}, 'keyword', 'x')`)).rejects.toThrow();
     await expect(withUser(B.id, (tx) => tx`insert into public.organization_members (organization_id, user_id, role) values (${orgA}, ${B.id}, 'owner')`)).rejects.toThrow();
