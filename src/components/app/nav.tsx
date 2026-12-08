@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, BookMarked, FileText, Gauge, Landmark, Layers, Radio, Scale, Search, Settings } from "lucide-react";
+import { Bell, BookMarked, FileText, Gauge, Landmark, Layers, Map as MapIcon, Radio, Scale, Search, Settings } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 const NAV = [
@@ -10,6 +10,7 @@ const NAV = [
   { href: "/app/intelligence", label: "Intelligence feed", icon: Layers },
   { href: "/app/legislation", label: "Legislation", icon: Landmark },
   { href: "/app/regulatory", label: "Regulatory", icon: Scale },
+  { href: "/app/map", label: "Map", icon: MapIcon },
   { href: "/app/search", label: "Search", icon: Search },
   { href: "/app/saved", label: "Saved & watchlist", icon: BookMarked },
   { href: "/app/alerts", label: "Alerts", icon: Bell, badge: true },

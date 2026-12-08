@@ -95,7 +95,14 @@ npm run ingest -- ca-gazette-p2 --refresh    # re-fetch detail pages
 ```
 
 ```bash
-npm run ingest -- --reclassify               # re-apply taxonomy and relevance scoring
+npm run ingest -- --reclassify               # re-apply taxonomy, relevance scoring and places
+```
+
+The map's geodata (`src/lib/geo/data/`) is committed. To regenerate it from Natural Earth,
+the Institut de la statistique du Québec and GeoNames (licences in `scripts/build-geo.ts`):
+
+```bash
+npx tsx scripts/build-geo.ts
 ```
 
 ## Tests
@@ -159,9 +166,10 @@ src/app/                 Next.js routes (landing, auth, onboarding, /app, API, c
 src/components/          UI components (server components by default)
 src/lib/ingestion/       HTTP client, pipeline, change detection, source connectors
 src/lib/ai/              Provider-agnostic AI analysis engine, schema, citation verification
+src/lib/geo/             Map geodata, place extraction, projection
 src/lib/                 Relevance scoring, classification, notifications, billing, reports
 supabase/migrations/     Schema, row-level security, reference data
 supabase/local/          Development-only shim for plain Postgres
-scripts/                 migrate, ingest, analyze, notify, e2e
+scripts/                 migrate, ingest, analyze, notify, build-geo, e2e
 tests/                   Vitest suites and saved official-page fixtures
 ```

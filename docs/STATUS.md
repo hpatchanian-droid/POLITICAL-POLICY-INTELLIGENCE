@@ -13,9 +13,9 @@ Nothing in this list is claimed as working unless a test or a manual run exercis
 |---|---|
 | `npm run typecheck` (tsc, strict) | Pass, 0 errors |
 | `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
-| `npm test` (Vitest, against real Postgres 16, UTF8) | **12 files, 117 tests, all passing** |
+| `npm test` (Vitest, against real Postgres 16, UTF8) | **13 files, 134 tests, all passing** |
 | `npm run build` (Next.js production build) | Pass |
-| `npm run e2e` (Playwright against `next start`) | **20/20 steps passing** |
+| `npm run e2e` (Playwright against `next start`) | **21/21 steps passing** |
 | Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
 | Live ingestion, all 7 operational sources | Success, 0 errors; robots.txt enforced; re-runs report records unchanged |
 
@@ -30,10 +30,11 @@ Test suites:
 | `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
 | `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index) |
 | `qc-gazette-text` | Text extraction from **real Gazette officielle du Québec PDFs** (a draft regulation, a regulation and a ministerial order): header removal, hyphenation, comment period, coming into force, enabling act, notice purpose; a PDF that forbids copying yields no text |
-| `pipeline` | Insert, version and typed change detection; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
+| `pipeline` | Insert, version and typed change detection; places named in the text stored and replaced when the text changes; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
+| `geo-places` | Place extraction: federal and Québec datelines, seat-of-government datelines skipped, municipal designations (English and French), "Place, Province" pairs; no false matches on province lists, mailing addresses, signing lines, institutions, ridings, portfolios or agreements; linear time on long capitalized text; gazetteer and map-data integrity (13 provinces and territories, >1,000 Québec municipalities, 17 regions, coordinates inside Canada); projection and zoomed views |
 | `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change, no analysis for records without source text |
 | `search` | Accent-insensitive search ("quebec" and "québec" return the same results) |
-| `rls` | Cross-organization isolation for reads and writes, role restrictions, profile column restrictions, invitations bound to the invitee's email |
+| `rls` | Cross-organization isolation for reads and writes, role restrictions, places read-only for users, profile column restrictions, invitations bound to the invitee's email |
 | `auth` | Local sign-up and sign-in, session verification and tampering, reset tokens, rate limiting |
 
 The e2e steps cover:
@@ -45,6 +46,7 @@ The e2e steps cover:
 - French search and saved search
 - a Gazette officielle du Québec draft regulation: purpose and impact from the notice, comment period with the notice's wording, enabling act, stored text, link to the official PDF
 - accent-insensitive search for a Québec government release
+- the map: pins drawn, a place selected from the table with the passage that names it, through to the development and back, and the Quebec and southern Quebec views
 - regulatory page
 - profile save, which recomputes relevance
 - notification preferences
@@ -72,6 +74,26 @@ The e2e steps cover:
 
   The client sends an honest User-Agent and throttles requests per host. It honours
   robots.txt and `Retry-After`, and decodes charsets correctly.
+- **Map (`/app/map`).** Places named in the official text of each development, drawn as
+  pins on a map of Canada, with Quebec and southern Quebec views.
+  - Places come only from unambiguous signals in the text: datelines, municipal
+    designations ("Ville de Laval", "MRC du Domaine-du-Roy", "Township of Nipigon"),
+    "Place, Province" pairs and a short list of large cities. A name shared by several
+    places is skipped rather than guessed. Each place keeps the passage it came from, shown
+    on the map and on the development's page.
+  - Datelines from Ottawa, Gatineau and Québec City are not used: they say where a
+    department issued a release, not where the measure applies.
+  - Pins are sized by the number of developments and coloured by the highest priority for
+    the organization's profile. Filters match the feed's; the default period is 90 days.
+  - Quebec is shaded as provincially monitored; other provinces are hatched and labelled as
+    federal-only. Federal developments that name no place are counted beside the map
+    ("apply across Canada"), not pinned.
+  - In the 833 records, 124 name at least one place (226 place mentions, 29 of them datelines). Every
+    match was reviewed by hand while building the rules; the false matches found were fixed
+    and are covered by tests. The rest are genuine mentions, though some are incidental (a
+    conference venue, a company's head office).
+  - Server-rendered SVG: no tile server, no third-party map service, no client-side map code.
+    Every pin is a link, and the same data is in a table below the map.
 - **Change detection.** Each change creates a version snapshot and typed change records
   (status, stage, deadline, effective date, title, content).
 - **Legislation tracker.** Status is normalized while the source's own wording is kept and
@@ -160,6 +182,15 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
   all AI analysis, it has not been run against the live API.
 - **Quebec news history.** The RSS feed only carries the most recent releases; older
   releases are not back-filled.
+- **Map limitations.**
+  - Places are points (centres), not boundaries; there are no municipal or MRC outlines.
+  - At the national scale, nearby pins overlap (for example around Toronto and Montréal).
+    The zoomed views, the side list and the table reach every place; there is no clustering.
+  - Places outside Quebec come from GeoNames' list of populated places; a small place
+    missing from it is not found.
+  - Matching is automatic. Some matches are incidental rather than the measure's subject
+    (a conference held in Ottawa, a company headquartered in Montréal); the passage is shown
+    so a reader can tell.
 - **Municipal coverage.** None. Montréal is listed only as a planned source, and the product
   does not claim municipal coverage anywhere.
 - **Provinces other than Quebec.** None.
@@ -181,6 +212,15 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
   an iPhone 13 viewport). No formal accessibility audit has been done.
 
 ## Data-quality issues found and fixed during QA
+
+- **Place extraction was slow on one record.** A pattern with nested repetition took 58
+  seconds on a long list of capitalized titles (catastrophic backtracking); all 833 records
+  took 90 seconds. Extraction now finds the anchor (a province name or a designation) with a
+  simple pattern and reads the neighbouring words with a linear scan: 0.2 seconds for all
+  records. A test guards against regressions.
+- **Seats of government on the map.** Ottawa datelines would have put dozens of unrelated
+  federal releases on Ottawa. Datelines from Ottawa, Gatineau and Québec City, including
+  header variants such as "October 28, 2026 | Ottawa, ON | Health Canada", are skipped.
 
 - **Mojibake.** 159 Gazette records were corrupted because one invalid byte triggered a
   whole-document fallback to windows-1252. Fixed in `decodeBody`, then re-ingested; 0

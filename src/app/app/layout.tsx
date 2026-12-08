@@ -56,7 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <nav className="no-print flex gap-1 overflow-x-auto border-b border-line px-3 py-2 text-xs lg:hidden">
-          {[["/app", "Dashboard"], ["/app/intelligence", "Feed"], ["/app/legislation", "Legislation"], ["/app/regulatory", "Regulatory"], ["/app/search", "Search"], ["/app/saved", "Saved"], ["/app/alerts", "Alerts"], ["/app/reports", "Reports"], ["/app/sources", "Sources"], ["/app/settings", "Settings"]].map(([h, l]) => (
+          {[["/app", "Dashboard"], ["/app/intelligence", "Feed"], ["/app/legislation", "Legislation"], ["/app/regulatory", "Regulatory"], ["/app/map", "Map"], ["/app/search", "Search"], ["/app/saved", "Saved"], ["/app/alerts", "Alerts"], ["/app/reports", "Reports"], ["/app/sources", "Sources"], ["/app/settings", "Settings"]].map(([h, l]) => (
             <Link key={h} href={h} className="whitespace-nowrap rounded px-2 py-1 text-fg-2 hover:bg-ink-800">{l}</Link>
           ))}
         </nav>

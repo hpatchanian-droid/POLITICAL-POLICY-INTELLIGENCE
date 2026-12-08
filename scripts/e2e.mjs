@@ -3,7 +3,7 @@
  * Usage: BASE_URL=http://127.0.0.1:3100 node scripts/e2e.mjs [screenshotDir]
  *
  * Exercises: landing → register → onboarding → dashboard → feed filters → detail
- * (save, track) → legislation → search + saved search → watchlist keyword →
+ * (save, track) → legislation → search + saved search → watchlist keyword → map →
  * settings (profile save, notification prefs, invite) → report + PDF → sources →
  * alerts → sign out → sign in → tenant isolation (second user cannot read the first's report)
  * → that user accepts an invitation and switches between both organizations.
@@ -168,6 +168,36 @@ try {
   await step("Quebec government news is searchable (accent-insensitive)", async () => {
     await page.goto(`${BASE}/app/search?q=${encodeURIComponent("autorite des marches publics")}`);
     await expectText(page, "AMP");
+  });
+
+  await step("map: pins from official text, place panel with evidence, link to detail and back", async () => {
+    await page.goto(`${BASE}/app/map?period=all`);
+    await expectText(page, "Places named");
+    const pins = await page.locator("a.map-pin").count();
+    if (pins < 5) throw new Error(`expected map pins, found ${pins}`);
+    await expectText(page, "Federal developments apply across Canada");
+    // Select a place from the accessible table (pins can overlap at national scale).
+    const first = page.locator("table tbody tr a").first();
+    const placeName = (await first.innerText()).trim();
+    await first.click();
+    await page.waitForURL(/place=/);
+    const evidence = page.locator("main aside blockquote").first();
+    await evidence.waitFor().catch(async (e) => { console.log("    at", page.url()); await shot(page, "map-fail"); throw e; });
+    const quote = await evidence.innerText();
+    if (!/Dateline|Named in text/.test(quote)) throw new Error("place panel shows no evidence");
+    await shot(page, "map-place");
+    await page.locator("aside a[href^='/app/developments/']").first().click();
+    await page.waitForURL(/\/app\/developments\//);
+    // The detail page lists the place with its passage and links back to the map.
+    const back = page.locator("a[href^='/app/map?']", { hasText: placeName }).first();
+    await back.waitFor({ timeout: 15000 });
+    await back.click();
+    await page.waitForURL(/\/app\/map\?/);
+    await page.getByRole("link", { name: "Clear", exact: true }).waitFor({ timeout: 15000 });
+    for (const view of ["quebec", "southern-quebec"]) {
+      await page.goto(`${BASE}/app/map?period=all&view=${view}`);
+      await expectText(page, "Places named");
+    }
   });
 
   await step("regulatory page shows not-in-force notice", async () => {

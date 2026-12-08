@@ -24,8 +24,10 @@ export function readFilters(sp: Record<string, string | string[] | undefined>): 
 
 type Field = "q" | "jurisdiction" | "industry" | "topic" | "priority" | "type" | "status" | "dates" | "sort";
 
-export function FilterBar({ action, f, fields, hidden }: {
+export function FilterBar({ action, f, fields, hidden, extra }: {
   action: string; f: FeedFilters; fields: Field[]; hidden?: Record<string, string>;
+  /** Page-specific controls, placed before the buttons. */
+  extra?: React.ReactNode;
 }) {
   const has = (x: Field) => fields.includes(x);
   return (
@@ -60,6 +62,7 @@ export function FilterBar({ action, f, fields, hidden }: {
       {has("sort") ? (
         <Sel label="Sort" name="sort" value={f.sort} placeholder="Relevance" options={[["recent", "Most recent"]]} />
       ) : null}
+      {extra}
       <div className="flex gap-2">
         <Button type="submit" variant="primary">Apply</Button>
         <Link href={action + (hidden ? qs(hidden) : "")} className="inline-flex h-9 items-center px-2 text-xs text-muted hover:text-fg">Reset</Link>
@@ -68,7 +71,7 @@ export function FilterBar({ action, f, fields, hidden }: {
   );
 }
 
-function Sel({ label, name, value, options, placeholder = "All" }: { label: string; name: string; value?: string; options: (readonly [string, string] | string[])[]; placeholder?: string }) {
+export function Sel({ label, name, value, options, placeholder = "All" }: { label: string; name: string; value?: string; options: (readonly [string, string] | string[])[]; placeholder?: string }) {
   return (
     <div>
       <label className="mb-1 block text-[11px] text-muted" htmlFor={`f-${name}`}>{label}</label>

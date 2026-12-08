@@ -37,6 +37,14 @@ describe("organization isolation (RLS)", () => {
     for (const [table, rows] of Object.entries(seen)) expect(rows, table).toHaveLength(0);
   });
 
+  it("places named in developments are read-only for users", async () => {
+    const [d] = await adminDb()`select id from public.developments limit 1`;
+    if (!d) return;
+    await expect(withUser(A.id, (tx) => tx`insert into public.development_places (development_id, place_id, place_name, place_kind, province_code, lat, lon, mention, evidence)
+      values (${d.id}, 'x-test', 'X', 'city', 'CA-ON', 45, -75, 'named', 'x')`)).rejects.toThrow();
+    await expect(withUser(A.id, (tx) => tx`delete from public.development_places where development_id = ${d.id}`)).rejects.toThrow(/permission denied/);
+  });
+
   it("organization listings only return the caller's own organizations", async () => {
     const forA = await withUser(A.id, (tx) => tx`select id from public.organizations`);
     const forB = await withUser(B.id, (tx) => tx`select id from public.organizations`);

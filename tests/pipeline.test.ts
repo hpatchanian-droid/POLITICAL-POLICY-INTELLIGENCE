@@ -89,6 +89,23 @@ describe("change detection", () => {
     expect(moved.last_changed_at > before.last_changed_at).toBe(true);
   });
 
+  it("stores the places named in the text, and replaces them when the text changes", async () => {
+    const news = (body: string) => bill({
+      externalId: `test/${ext}-places`, type: "announcement", legislation: undefined, events: [],
+      title: "Funding for wastewater infrastructure", bodyText: body,
+    });
+    const a = await upsert(news("News release December 4, 2026 – Abbotsford, British Columbia – Today, the Township of Nipigon…"));
+    const places = async () => (await adminDb()`select place_name, mention from public.development_places where development_id = ${a.id} order by place_name`)
+      .map((r) => `${r.place_name}/${r.mention}`);
+    expect(await places()).toEqual(["Abbotsford/dateline", "Nipigon/named"]);
+    await upsert(news("News release December 4, 2026 – Ottawa, Ontario – Today, the Ville de Laval…"));
+    expect(await places()).toEqual(["Laval/named"]);
+    // Readable by any signed-in user, like the development itself.
+    const user = await createUser("places");
+    const seen = await withUser(user.id, (tx) => tx`select 1 from public.development_places where development_id = ${a.id}`);
+    expect(seen).toHaveLength(1);
+  });
+
   it("rejects non-https source URLs", async () => {
     await expect(upsert(bill({ externalId: `test/${ext}-bad`, sourceUrl: "http://insecure.example/x" }))).rejects.toThrow(/https/);
   });

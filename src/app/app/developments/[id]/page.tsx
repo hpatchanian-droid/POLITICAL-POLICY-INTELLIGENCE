@@ -73,7 +73,7 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
   const ctx = await requireOrg();
   const data = await getDevelopment(ctx.user.userId, ctx.org.id, (await params).id);
   if (!data) notFound();
-  const { item, full, legislation: leg, regulatory: reg, events, references, changes, analysis, related } = data;
+  const { item, full, legislation: leg, regulatory: reg, events, references, changes, analysis, related, places } = data;
   const ent = entitlements(ctx.org.plan);
   const aiConfigured = !!getProvider();
   const hasText = hasSourceText({ body_text: full.body_text, summary: item.summary });
@@ -406,6 +406,26 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
             </div>
           </div>
         </Panel>
+
+        {places.length ? (
+          <Panel>
+            <PanelHeader title="Places named" description="Found automatically in the official text; check the passage" />
+            <ul className="divide-y divide-line text-xs">
+              {places.map((p) => (
+                <li key={p.place_id} className="px-4 py-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Link href={`/app/map?period=all&place=${encodeURIComponent(p.place_id)}${p.province_code === "CA-QC" ? "&view=quebec" : ""}`} className="text-sm text-fg hover:text-signal-blue">
+                      {p.place_name}
+                    </Link>
+                    <Badge tone={p.mention === "dateline" ? "blue" : "neutral"}>{p.mention === "dateline" ? "Dateline" : "Named"}</Badge>
+                  </div>
+                  <p className="mt-1 leading-relaxed text-muted">{p.evidence}</p>
+                </li>
+              ))}
+            </ul>
+            <div className="border-t border-line px-4 py-2 text-xs"><Link href="/app/map" className="text-signal-blue hover:underline">Open the map →</Link></div>
+          </Panel>
+        ) : null}
 
         {references.length ? (
           <Panel>

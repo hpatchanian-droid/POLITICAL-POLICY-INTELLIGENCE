@@ -172,7 +172,10 @@ export async function getDevelopment(userId: string, orgId: string, id: string) 
       where d.id <> ${id} and not d.is_demo and d.topics && ${item.topics.length ? item.topics : ["__none__"]}
         and d.jurisdiction_code = ${item.jurisdiction_code}
       order by coalesce(r.score,0) desc, ${tx.unsafe(ACTIVITY)} desc nulls last limit 6`;
-    return { item, full, legislation, regulatory, events, references, changes, analysis, related };
+    const places = await tx<{ place_id: string; place_name: string; place_kind: string; province_code: string; mention: "dateline" | "named"; evidence: string }[]>`
+      select place_id, place_name, place_kind, province_code, mention, evidence from public.development_places
+      where development_id = ${id} order by mention = 'dateline' desc, place_name`;
+    return { item, full, legislation, regulatory, events, references, changes, analysis, related, places };
   });
 }
 
@@ -226,3 +229,58 @@ export async function getRecentRuns(userId: string, limit = 30) {
            r.error_count, r.errors, r.duration_ms
     from public.ingestion_runs r order by r.started_at desc limit ${limit}`);
 }
+
+// ---------------------------------------------------------------------------------------
+// Map: places named in developments (development_places, see src/lib/geo/places.ts).
+
+export interface MapPin {
+  place_id: string; place_name: string; place_kind: string; province_code: string;
+  lat: number; lon: number; n: number; datelines: number;
+  /** Highest priority for this organization among the developments naming the place. */
+  top: Priority | null;
+}
+export interface PlaceMentionRow { development_id: string; mention: "dateline" | "named"; evidence: string }
+
+const PRIORITY_RANK = `case r.priority when 'critical' then 1 when 'high' then 2 when 'medium' then 3 when 'low' then 4 else 5 end`;
+
+export async function getMapData(userId: string, orgId: string, f: FeedFilters, placeId?: string) {
+  return withUser(userId, async (tx) => {
+    const where = filtersSql(tx, f);
+    const pins = await tx<(Omit<MapPin, "top"> & { rank: number })[]>`
+      select p.place_id, p.place_name, p.place_kind, p.province_code, p.lat, p.lon,
+        count(distinct d.id)::int as n,
+        count(distinct d.id) filter (where p.mention = 'dateline')::int as datelines,
+        min(${tx.unsafe(PRIORITY_RANK)})::int as rank
+      from public.development_places p
+      join public.developments d on d.id = p.development_id
+      left join public.relevance_scores r on r.development_id = d.id and r.organization_id = ${orgId}
+      where ${where}
+      group by p.place_id, p.place_name, p.place_kind, p.province_code, p.lat, p.lon
+      order by n desc, rank, p.place_name`;
+    const byJurisdiction = await tx<{ jurisdiction_code: string; n: number; with_place: number }[]>`
+      select d.jurisdiction_code, count(*)::int as n,
+        count(*) filter (where exists (select 1 from public.development_places p where p.development_id = d.id))::int as with_place
+      from public.developments d
+      left join public.relevance_scores r on r.development_id = d.id and r.organization_id = ${orgId}
+      where ${where} group by d.jurisdiction_code`;
+    let place: { items: FeedItem[]; mentions: PlaceMentionRow[] } | null = null;
+    if (placeId && /^[a-z0-9-]{3,80}$/.test(placeId)) {
+      const items = await tx<FeedItem[]>`
+        ${feedSelect(tx, orgId, userId)}
+        where ${where} and exists (select 1 from public.development_places p where p.development_id = d.id and p.place_id = ${placeId})
+        order by coalesce(r.score, 0) desc, ${tx.unsafe(ACTIVITY)} desc nulls last limit 50`;
+      const mentions = items.length
+        ? await tx<PlaceMentionRow[]>`select development_id, mention, evidence from public.development_places
+            where place_id = ${placeId} and development_id = any(${items.map((i) => i.id)})`
+        : [];
+      place = { items, mentions };
+    }
+    const RANKS: (Priority | null)[] = [null, "critical", "high", "medium", "low", null];
+    return {
+      pins: pins.map(({ rank, ...p }) => ({ ...p, lat: Number(p.lat), lon: Number(p.lon), top: RANKS[rank] ?? null })) as MapPin[],
+      byJurisdiction,
+      place,
+    };
+  });
+}
+

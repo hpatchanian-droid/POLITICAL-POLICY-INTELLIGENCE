@@ -6,6 +6,7 @@
 import { adminDb, type Tx } from "../db";
 import { classify } from "../classify";
 import { computeSignificance } from "../scoring";
+import { writePlaces } from "../geo/store";
 import { getConnector } from "./registry";
 import type { ConnectorContext, NormalizedRecord } from "./types";
 import { sha256, stableStringify } from "./util";
@@ -119,6 +120,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
       returning id`;
     const id = row.id as string;
     await writeChildren(tx, id, r);
+    await writePlaces(tx, id, { title: r.title, summary: r.summary, body: r.bodyText, sourceId: sourceId });
     await tx`insert into public.development_versions (development_id, version, content_hash, snapshot)
              values (${id}, 1, ${hash}, ${tx.json(snapshot(r))})`;
     await tx`insert into public.development_changes (development_id, change_type, summary, new_value)
@@ -184,6 +186,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
       last_retrieved_at = now(), last_changed_at = ${backfill ? tx`last_changed_at` : tx`now()`}
     where id = ${id}`;
   await writeChildren(tx, id, r);
+  await writePlaces(tx, id, { title: r.title, summary: r.summary, body: r.bodyText, sourceId: sourceId });
   await tx`insert into public.development_versions (development_id, version, content_hash, snapshot)
            values (${id}, ${newVersion}, ${hash}, ${tx.json(snapshot(r))})`;
   for (const c of changes) {

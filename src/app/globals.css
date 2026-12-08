@@ -42,3 +42,8 @@ body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiase
   html, body { background: #fff !important; color: #111 !important; }
   .no-print { display: none !important; }
 }
+
+/* Map pins (/app/map): links wrapping SVG circles. */
+.map-pin { cursor: pointer; }
+.map-pin:hover circle, .map-pin:focus-visible circle { stroke: var(--color-fg); stroke-width: 2px; fill-opacity: 1; }
+.map-pin:focus-visible { outline: none; }
