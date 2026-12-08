@@ -56,10 +56,16 @@ export function termRegex(term: string): RegExp {
  * short phrase ending at punctuation, a chained title or a typical announcement
  * verb is removed, so the substance of a sentence is never cut.
  */
+// A minister's portfolio or a ministry's name — "ministre de l'Environnement, de la Lutte
+// contre les changements climatiques et des Parcs", "ministère du Développement économique,
+// de l'Innovation et de l'Énergie" — names an institution, not the subject of the item.
+// The whole name is stripped, following its comma- and "et"-separated parts.
+const FR_PREP = "(?:de la|de l'|des|du|de|a la|aux|au)";
+const FR_NAME = "[a-z'\\- ]{2,70}?";
+const FR_NAME_END = "(?=[,.;:()]|\\s+et\\s+|\\s+(?:(?:annonce|a annonce|devoile|lance|salue|souligne|participe|presente|confirme|invite|rappelle|tient|sera|est|mme)\\b|m\\.)|$)";
 const FR_PORTFOLIO = new RegExp(
-  "\\bministres?\\s+(?:(?:deleguee?s?|associee?s?|responsables?)\\s+)*(?:de la|de l'|des|du|de|a la|aux|au)\\s*" +
-    "[a-z'\\- ]{2,70}?" +
-    "(?=[,.;:()]|\\s+et\\s+(?:ministre|responsable)|\\s+(?:(?:annonce|a annonce|devoile|lance|salue|souligne|participe|presente|confirme|invite|rappelle|tient|sera|est|mme)\\b|m\\.)|$)",
+  `\\bminist(?:re|ere)s?\\s+(?:(?:deleguee?s?|associee?s?|responsables?)\\s+)*${FR_PREP}\\s*${FR_NAME}${FR_NAME_END}` +
+    `(?:(?:\\s*,\\s*|\\s+et\\s+)${FR_PREP}\\s*${FR_NAME}${FR_NAME_END})*`,
   "g",
 );
 const FR_RESPONSIBLE = /\bet\s+responsables?\s+(?:de la|de l'|des|du|de)\s*[a-z'\- ]{2,70}?(?=[,.;:()]|$)/g;

@@ -19,8 +19,8 @@ export default async function RegulatoryPage({ searchParams }: { searchParams: S
       />
       <div className="mb-4">
         <Notice tone="blue">
-          Proposed regulations are <strong>not in force</strong>. For the Canada Gazette, comment deadlines are calculated from the publication date and the comment period stated in the notice.
-          For the Gazette officielle du Québec, only the official index is read: open the linked notice for its comment period.
+          Proposed regulations are <strong>not in force</strong>. Comment deadlines are calculated from the publication date and the comment period stated in the notice; the notice wording is shown on each item.
+          A Quebec draft regulation&apos;s delay is the minimum before it can be enacted, not a guarantee that it will be.
         </Notice>
       </div>
       <FilterBar action="/app/regulatory" f={{ ...f, type: f.type }} fields={["q", "jurisdiction", "industry", "topic", "priority", "type", "dates", "sort"]} />

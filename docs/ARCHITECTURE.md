@@ -102,15 +102,23 @@ Hardening in migration 4:
   | `ca-news` | Government of Canada news API | |
   | `qc-assnat-bills` | Assemblée nationale du Québec bills | Stages, authors, current and previous sessions |
   | `qc-news` | Gouvernement du Québec press-release RSS | Excludes party statements; media advisories labeled |
-  | `qc-gazette-officielle` | Gazette officielle du Québec, Partie 2 | Index of the last `QC_GAZETTE_ISSUES` issues (default 6); links to each instrument's PDF; text not extracted |
+  | `qc-gazette-officielle` | Gazette officielle du Québec, Partie 2 | Last `QC_GAZETTE_ISSUES` issues (default 6) from the HTML index; each instrument's text extracted from its official PDF (`pdf.ts`), with comment period, coming into force, enabling act and notice purpose read from the text |
 
+- **PDF text (`pdf.ts`):** text is extracted with pdf.js (`unpdf`) only when the PDF's
+  permission flags allow copying (ISO 32000-1, bit 5). Otherwise the connector gets
+  `copy_not_permitted` and keeps the record index-only. Downloads go through the same
+  robots.txt check and throttle (`fetchBytes`), capped at 25 MB.
 - **Pipeline (`pipeline.ts`):**
   1. Normalizes each record and computes a content hash.
   2. Inserts it, or for a changed hash bumps the version, writes a version snapshot and
      records typed changes.
   3. Re-uses stored detail pages when the listing has not changed. `--refresh` forces a
      re-fetch.
-  4. Every run is logged in `ingestion_runs` and updates the source's health, which is shown
+  4. A connector that re-reads immutable published text sets `backfill`: differences in
+     stored text, and in deadlines or effective dates derived from it, are recorded as
+     `retrieval` changes (never alerted on, `last_changed_at` untouched). Title and status
+     changes are still recorded as real changes.
+  5. Every run is logged in `ingestion_runs` and updates the source's health, which is shown
      on the Sources page and the dashboard.
 - **Legislative status (`src/lib/legislation/status.ts`):** maps the source's wording to
   normalized statuses. The rules are deliberately conservative:
@@ -132,9 +140,9 @@ Hardening in migration 4:
   human-readable reason, which the detail page shows under "Why this is relevant".
   - **Industry match:** strong when it comes from subject terms; weak when it comes only from
     full text or the issuing institution.
-    French ministerial portfolio titles ("ministre responsable de l'Habitation") and
-    ministerial offices as publishers are stripped before matching, so a signature is not
-    evidence of a subject.
+    French ministerial portfolio titles ("ministre responsable de l'Habitation"), ministry
+    names ("ministère … de l'Énergie") and ministerial offices as publishers are stripped
+    before matching, so a signature or an institution's name is not evidence of a subject.
   - **Topic and keyword matches:** title and summary hits outweigh body hits. Overlapping
     subject signals are capped at 50, with an explicit "overlap" reason.
   - **Jurisdiction:** matched against the profile.
@@ -145,7 +153,8 @@ Hardening in migration 4:
   - **Caps:** without a subject match, the score is capped at 25. "Critical" (75 or more)
     additionally requires significance of at least 45.
     "High" (55 or more) requires significance of at least 20, so administrative instruments
-    (appointments, delegations, designations, administrative decrees) are capped at 44.
+    (appointments, delegations, designations, administrative decrees) are capped at 44,
+    and at 34 (Low) when your subjects appear only in their full text.
   - **Priority bands:** critical 75+, high 55+, medium 35+, otherwise low.
 - **`relevance.ts`** recomputes scores for changed developments, and for every development
   when an organization's profile changes.
@@ -160,8 +169,9 @@ Hardening in migration 4:
   - With no key, the product says analysis is not configured; it does not fake output.
 - **Grounding (`engine.ts`):**
   - The prompt contains only the development's own official text and structured metadata.
-  - Records without stored source text (the Gazette officielle du Québec index) are not
-    analyzed: `hasSourceText` returns false and no job is queued.
+  - Records without stored source text (e.g. a Gazette officielle du Québec PDF that does
+    not permit text extraction) are not analyzed: `hasSourceText` returns false and no job
+    is queued.
   - Each source has an ID (S1, S2…).
   - The output must cite a source ID plus a verbatim quote for each claim.
 - **Prompt-injection safeguards (`prompt.ts`):**

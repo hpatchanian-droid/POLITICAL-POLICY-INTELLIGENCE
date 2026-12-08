@@ -13,8 +13,8 @@ import { sha256, stableStringify } from "./util";
 export type UpsertOutcome = { id: string; outcome: "created" | "updated" | "unchanged"; changes: string[] };
 
 export function contentHashOf(r: NormalizedRecord): string {
-  const { raw: _raw, ...rest } = r;
-  void _raw;
+  const { raw: _raw, backfill: _backfill, ...rest } = r;
+  void _raw; void _backfill;
   return sha256(stableStringify(rest));
 }
 
@@ -55,12 +55,14 @@ async function writeChildren(tx: Tx, id: string, r: NormalizedRecord) {
     const g = r.regulatory;
     await tx`
       insert into public.regulatory_items (development_id, publication, issue_date, section, enabling_act,
-        registration_number, comment_period_days, comment_deadline)
+        registration_number, comment_period_days, comment_deadline, comment_basis, effective_basis)
       values (${id}, ${g.publication}, ${g.issueDate ?? null}, ${g.section ?? null}, ${g.enablingAct ?? null},
-        ${g.registrationNumber ?? null}, ${g.commentPeriodDays ?? null}, ${g.commentDeadline ?? null})
+        ${g.registrationNumber ?? null}, ${g.commentPeriodDays ?? null}, ${g.commentDeadline ?? null},
+        ${g.commentBasis ?? null}, ${g.effectiveBasis ?? null})
       on conflict (development_id) do update set publication = excluded.publication, issue_date = excluded.issue_date,
         section = excluded.section, enabling_act = excluded.enabling_act, registration_number = excluded.registration_number,
-        comment_period_days = excluded.comment_period_days, comment_deadline = excluded.comment_deadline`;
+        comment_period_days = excluded.comment_period_days, comment_deadline = excluded.comment_deadline,
+        comment_basis = excluded.comment_basis, effective_basis = excluded.effective_basis`;
   }
   for (const e of r.events ?? []) {
     await tx`
@@ -126,7 +128,9 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
 
   const id = existing.id as string;
   if (existing.content_hash === hash) {
-    await tx`update public.developments set last_retrieved_at = now() where id = ${id}`;
+    // A fresh read of immutable text is kept, so later runs reuse it instead of re-fetching.
+    if (r.backfill) await tx`update public.developments set last_retrieved_at = now(), raw = ${tx.json(r.raw as never)} where id = ${id}`;
+    else await tx`update public.developments set last_retrieved_at = now() where id = ${id}`;
     return { id, outcome: "unchanged", changes: [] };
   }
 
@@ -148,6 +152,22 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
     changes.push({ type: "content", field: "content", old: null, neu: null, summary: "Source text updated" });
   }
   if (!changes.length) changes.push({ type: "content", field: "metadata", old: null, neu: null, summary: "Source record updated (events, references or metadata)" });
+  // Re-reading immutable published text is not a change at the source: text and the dates
+  // derived from it are recorded as 'retrieval' (never alerted on).
+  if (r.backfill) {
+    // Dates as the user reads them (Eastern time), not UTC instants.
+    const day = (v: string | null) => (v ? new Date(v).toLocaleDateString("en-CA", { timeZone: "America/Toronto" }) : "none");
+    for (const c of changes) {
+      if (c.type === "content" && c.field === "content") {
+        c.summary = existing.body_text == null ? "Official text retrieved and stored (the source itself did not change)"
+          : "Stored text re-extracted from the official document (the source itself did not change)";
+      } else if (c.type === "deadline") c.summary = `Comment deadline read from the official text: ${day(c.neu)}`;
+      else if (c.type === "effective") c.summary = `Coming-into-force date read from the official text: ${day(c.neu)}`;
+      else continue;
+      c.type = "retrieval";
+    }
+  }
+  const backfill = !!r.backfill && changes.every((c) => c.type === "retrieval");
 
   const newVersion = (existing.version as number) + 1;
   const instId = await institutionId(tx, r.jurisdictionCode, r.institutionName);
@@ -161,7 +181,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
       raw = ${tx.json(r.raw as never)}, topics = ${cls.topics}, industries = ${cls.industries},
       classification = ${tx.json(classification as never)}, significance = ${sig.score},
       significance_reasons = ${tx.json(sig.reasons as never)}, version = ${newVersion},
-      last_retrieved_at = now(), last_changed_at = now()
+      last_retrieved_at = now(), last_changed_at = ${backfill ? tx`last_changed_at` : tx`now()`}
     where id = ${id}`;
   await writeChildren(tx, id, r);
   await tx`insert into public.development_versions (development_id, version, content_hash, snapshot)

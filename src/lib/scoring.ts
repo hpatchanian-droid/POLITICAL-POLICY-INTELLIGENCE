@@ -105,6 +105,8 @@ export const HIGH_THRESHOLD = 55;
 export const HIGH_MIN_SIGNIFICANCE = 20;
 /** Score ceiling for items below HIGH_MIN_SIGNIFICANCE: within Medium, under substantive items. */
 const LOW_WEIGHT_CAP = 44;
+/** …and when such an item names your subjects only in its full text: Low. */
+const LOW_WEIGHT_BODY_ONLY_CAP = 34;
 const SUBJECT_CAP = 50;
 
 export function priorityFor(score: number): Priority {
@@ -182,8 +184,13 @@ export function computeRelevance(
   }
   // "High" needs at least some legal or policy weight: purely administrative items stop at Medium.
   // They are also kept below substantive Medium items so they never crowd them out.
+  // An appointment decree that mentions a ministry or sector in passing is not about it:
+  // unless the title or summary names your subjects, such items stay Low.
   const pre2 = reasons.reduce((s, r) => s + r.points, 0);
-  if (pre2 > LOW_WEIGHT_CAP && d.significance < HIGH_MIN_SIGNIFICANCE) {
+  const headSubject = reasons.some((r) => (r.factor === "industry" && r.points >= 25) || (r.factor === "topic" && r.points >= 15) || (r.factor === "keyword" && r.points >= 20));
+  if (d.significance < HIGH_MIN_SIGNIFICANCE && !headSubject && pre2 > LOW_WEIGHT_BODY_ONLY_CAP) {
+    add("gate", "Administrative item (appointment, delegation, designation) that mentions your subjects only in its full text — kept at Low", LOW_WEIGHT_BODY_ONLY_CAP - pre2);
+  } else if (pre2 > LOW_WEIGHT_CAP && d.significance < HIGH_MIN_SIGNIFICANCE) {
     add("gate", "Administrative items (appointments, delegations, designations) are capped at Medium", LOW_WEIGHT_CAP - pre2);
   }
 

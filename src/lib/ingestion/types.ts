@@ -38,6 +38,10 @@ export interface NormalizedRegulatory {
   registrationNumber?: string | null;
   commentPeriodDays?: number | null;
   commentDeadline?: string | null;
+  /** The official wording a computed comment deadline was derived from. */
+  commentBasis?: string | null;
+  /** The official wording the effective date was read or computed from. */
+  effectiveBasis?: string | null;
 }
 
 /** The common shape every connector produces. */
@@ -63,6 +67,14 @@ export interface NormalizedRecord {
   regulatory?: NormalizedRegulatory;
   events?: NormalizedEvent[];
   references?: NormalizedReference[];
+  /**
+   * Set when the connector read immutable published text in this run (e.g. extracted it
+   * from an official PDF). Differences in stored text, and in deadlines or effective dates
+   * derived from it, are then recorded as 'retrieval' changes — what we read changed, not
+   * the source — and are not alerted on. Title and status changes are still real changes.
+   * Not part of the content hash.
+   */
+  backfill?: boolean;
 }
 
 export interface ConnectorContext {

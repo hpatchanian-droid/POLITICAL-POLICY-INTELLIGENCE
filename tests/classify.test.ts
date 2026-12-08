@@ -81,4 +81,14 @@ describe("ministerial offices as publishers", () => {
     const c = classify({ title: "Nouvelle mesure", institution: "Société d'habitation du Québec" });
     expect(c.topics).toContain("housing");
   });
+  it("a ministry's name is not a subject, but the measure's own words are", () => {
+    const appointment = classify({ title: "Nomination de monsieur X comme sous-ministre adjoint au ministère du Développement économique, de l'Innovation et de l'Énergie" });
+    expect(appointment.topics).not.toContain("energy");
+    const trucks = classify({
+      title: "Suspension de l'interdiction de transporter des matières dangereuses à l'égard des camions citernes train double",
+      body: "Arrêté du ministre des Transports et de la Mobilité durable. VU l'article 633.2 du Code de la sécurité routière",
+    });
+    expect(trucks.topics).toContain("transportation_vehicles");
+    expect(trucks.matches.find((m) => m.topic === "transportation_vehicles")?.strength).toBe("primary");
+  });
 });

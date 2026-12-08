@@ -29,7 +29,7 @@ export default async function SourcesPage() {
           {sources.some((s) => s.connection_status === "planned") ? (
             <> Planned and not connected: {sources.filter((s) => s.connection_status === "planned").map((s) => s.name).join(" · ")}. Northline does not claim coverage of planned sources.</>
           ) : null}
-          {" "}Gazette officielle du Québec entries come from the official issue index (title, section, issue); the instrument text is in the linked PDF.
+          {" "}Gazette officielle du Québec entries come from the official issue index, with each instrument&apos;s text extracted from its official PDF (the PDFs permit text extraction; the official PDF remains the authoritative version). Partie 1 is excluded by the site&apos;s robots.txt.
         </Notice>
       </div>
       <Panel className="mb-6 overflow-x-auto">

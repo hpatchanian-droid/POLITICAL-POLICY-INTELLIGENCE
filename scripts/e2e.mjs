@@ -152,14 +152,17 @@ try {
     await shot(page, "06-search");
   });
 
-  await step("Quebec Gazette index-only record: no stored text, no AI analysis", async () => {
-    await page.goto(`${BASE}/app/regulatory?jurisdiction=CA-QC`);
+  await step("Quebec Gazette draft regulation: text, purpose and comment period from the notice", async () => {
+    await page.goto(`${BASE}/app/regulatory?jurisdiction=CA-QC&type=regulation_proposed&q=${encodeURIComponent("agents de securite")}`);
     await page.locator('a[href^="/app/developments/"]').first().click();
     await page.waitForURL("**/app/developments/*");
-    await expectText(page, "The text of this instrument is not stored here");
-    await expectText(page, "No AI analysis for index-only records");
-    const official = await page.locator("a", { hasText: "official document" }).first().getAttribute("href");
-    if (!/^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/.+\.pdf$/.test(official ?? "")) throw new Error(`unexpected official link ${official}`);
+    await expectText(page, "Purpose and impact, as stated in the notice");
+    await expectText(page, "Ce projet de règlement propose principalement");
+    await expectText(page, "Notice wording: « délai de 45 jours à compter de la présente publication »");
+    await expectText(page, "Loi sur les décrets de convention collective (chapitre D-2)");
+    await expectText(page, "Source text as retrieved");
+    const pdf = await page.locator('a[href$=".pdf"]').first().getAttribute("href");
+    if (!/^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/.+\.pdf$/.test(pdf ?? "")) throw new Error(`unexpected official link ${pdf}`);
   });
 
   await step("Quebec government news is searchable (accent-insensitive)", async () => {

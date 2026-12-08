@@ -101,4 +101,16 @@ describe("high gate", () => {
     const normal = computeRelevance(dev({ type: "order", significance: 35, lastChangedAt: now, title: "Composition et mandat de la délégation officielle (logement, construction)" }), profile, now);
     expect(normal.score).toBeGreaterThan(r.score);
   });
+
+  it("keeps administrative items Low when they mention your subjects only in their full text", () => {
+    const appointment = dev({
+      type: "order", significance: 12, lastChangedAt: now, title: "Nomination de monsieur X comme sous-ministre adjoint", summary: null,
+      industries: ["construction"], topics: ["housing"], secondaryTopics: ["housing"], industryReasons: { construction: ["topic:housing"] }, jurisdictionCode: "CA-QC",
+    });
+    const r = computeRelevance(appointment, profile, now);
+    expect(r.priority).toBe("low");
+    expect(r.reasons.some((x) => x.factor === "gate" && /only in its full text/.test(x.label))).toBe(true);
+    // The same full-text evidence on a substantive instrument still counts.
+    expect(computeRelevance({ ...appointment, significance: 35 }, profile, now).priority).not.toBe("low");
+  });
 });

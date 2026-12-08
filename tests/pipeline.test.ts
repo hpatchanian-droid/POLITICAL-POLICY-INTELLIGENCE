@@ -56,6 +56,39 @@ describe("change detection", () => {
     expect(d.title).toBe("Regulations Amending the Building Code");
   });
 
+  it("text stored for the first time is a 'retrieval', not a change at the source", async () => {
+    const base = { externalId: `test/${ext}-gaz`, type: "regulation_proposed" as const, title: "Projet de règlement — Code de sécurité pour les travaux de construction",
+      summary: null, bodyText: null, language: "fr" as const, jurisdictionCode: "CA-QC", sourceUrl: `https://www.publicationsduquebec.gouv.qc.ca/x/${ext}.pdf`,
+      publishedAt: PUBLISHED, raw: {}, legislation: undefined, events: [] };
+    const a = await upsert(bill(base));
+    const [before] = await adminDb()`select last_changed_at from public.developments where id = ${a.id}`;
+    const deadline = new Date("2027-01-09T23:59:00Z");
+    const r = await upsert(bill({ ...base, bodyText: "Avis est donné … délai de 45 jours à compter de la présente publication.", deadlineAt: deadline, backfill: true }));
+    expect(r.outcome).toBe("updated");
+    const changes = await adminDb()`select change_type, summary from public.development_changes where development_id = ${a.id} and change_type <> 'created'`;
+    expect(changes.map((c) => c.change_type)).toEqual(["retrieval", "retrieval"]);
+    expect(changes.map((c) => c.summary).join(" | ")).toMatch(/Comment deadline read from the official text: 2027-01-09.*the source itself did not change|the source itself did not change.*Comment deadline read/);
+    const [after] = await adminDb()`select last_changed_at, deadline_at from public.developments where id = ${a.id}`;
+    expect(after.last_changed_at).toEqual(before.last_changed_at);
+    expect(after.deadline_at).toEqual(deadline);
+    expect(kindFor("retrieval", "regulation_proposed")).toBeNull(); // never alerted on
+    // The flag is not part of the content hash: the next run is unchanged.
+    const again = await upsert(bill({ ...base, bodyText: "Avis est donné … délai de 45 jours à compter de la présente publication.", deadlineAt: deadline }));
+    expect(again.outcome).toBe("unchanged");
+    // An identical fresh read still stores its raw payload (so it is reused next time).
+    const reread = await upsert(bill({ ...base, bodyText: "Avis est donné … délai de 45 jours à compter de la présente publication.", deadlineAt: deadline, backfill: true, raw: { text: { status: "ok" } } }));
+    expect(reread.outcome).toBe("unchanged");
+    const [stored] = await adminDb()`select raw from public.developments where id = ${a.id}`;
+    expect(stored.raw).toEqual({ text: { status: "ok" } });
+    // A title change from the index is still a real change, even on a run that re-read the text.
+    await upsert(bill({ ...base, title: `${base.title} — Modification`, bodyText: "Avis est donné … texte ré-extrait.", deadlineAt: deadline, backfill: true }));
+    const latest = await adminDb()`select change_type, summary from public.development_changes where development_id = ${a.id} order by detected_at desc, change_type limit 2`;
+    expect(latest.map((c) => c.change_type).sort()).toEqual(["retrieval", "title"]);
+    expect(latest.find((c) => c.change_type === "retrieval")?.summary).toMatch(/re-extracted/);
+    const [moved] = await adminDb()`select last_changed_at from public.developments where id = ${a.id}`;
+    expect(moved.last_changed_at > before.last_changed_at).toBe(true);
+  });
+
   it("rejects non-https source URLs", async () => {
     await expect(upsert(bill({ externalId: `test/${ext}-bad`, sourceUrl: "http://insecure.example/x" }))).rejects.toThrow(/https/);
   });

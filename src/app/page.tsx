@@ -30,7 +30,7 @@ const SOURCE_DETAIL: Record<string, string> = {
   "ca-gazette-p2": "Registered regulations and orders, with coming-into-force dates",
   "ca-news": "Departmental news releases, backgrounders and statements",
   "qc-assnat-bills": "Quebec bills, stages and assent, current and previous sessions",
-  "qc-gazette-officielle": "Draft regulations, regulations and orders (official index, linked to each PDF)",
+  "qc-gazette-officielle": "Draft regulations, regulations and orders, with text and comment periods",
   "qc-news": "Press releases from Quebec ministries and public bodies",
   "qc-municipal-mtl": "By-laws, zoning and council decisions",
 };

@@ -13,7 +13,7 @@ Nothing in this list is claimed as working unless a test or a manual run exercis
 |---|---|
 | `npm run typecheck` (tsc, strict) | Pass, 0 errors |
 | `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
-| `npm test` (Vitest, against real Postgres 16, UTF8) | **11 files, 104 tests, all passing** |
+| `npm test` (Vitest, against real Postgres 16, UTF8) | **12 files, 117 tests, all passing** |
 | `npm run build` (Next.js production build) | Pass |
 | `npm run e2e` (Playwright against `next start`) | **20/20 steps passing** |
 | Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
@@ -29,7 +29,8 @@ Test suites:
 | `decode` | Charset decoding (stray invalid byte, legacy encodings, BOM) |
 | `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
 | `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index) |
-| `pipeline` | Insert, version and typed change detection; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
+| `qc-gazette-text` | Text extraction from **real Gazette officielle du Québec PDFs** (a draft regulation, a regulation and a ministerial order): header removal, hyphenation, comment period, coming into force, enabling act, notice purpose; a PDF that forbids copying yields no text |
+| `pipeline` | Insert, version and typed change detection; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
 | `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change, no analysis for records without source text |
 | `search` | Accent-insensitive search ("quebec" and "québec" return the same results) |
 | `rls` | Cross-organization isolation for reads and writes, role restrictions, profile column restrictions, invitations bound to the invitee's email |
@@ -42,7 +43,7 @@ The e2e steps cover:
 - detail-page panel separation
 - save, track and keyword watchlist
 - French search and saved search
-- a Gazette officielle du Québec record: no stored text notice, no AI analysis, link to the official PDF
+- a Gazette officielle du Québec draft regulation: purpose and impact from the notice, comment period with the notice's wording, enabling act, stored text, link to the official PDF
 - accent-insensitive search for a Québec government release
 - regulatory page
 - profile save, which recomputes relevance
@@ -66,7 +67,7 @@ The e2e steps cover:
   | Canada Gazette Part II | 96 |
   | Government of Canada news | 182 |
   | Assemblée nationale du Québec bills (current and previous session) | 95 |
-  | Gazette officielle du Québec, Partie 2 (last 6 issues, index only) | 124 |
+  | Gazette officielle du Québec, Partie 2 (last 6 issues, with text) | 124 |
   | Gouvernement du Québec press releases (feed's current window) | 8 |
 
   The client sends an honest User-Agent and throttles requests per host. It honours
@@ -79,19 +80,29 @@ The e2e steps cover:
   regulations (Part II), and a reminder on the regulatory page that a registered regulation
   is not necessarily in force.
   - **Quebec:** draft regulations, regulations, orders in council and notices from the
-    *Gazette officielle du Québec*, Partie 2. The Gazette is published as PDF, so these
-    records are an **index**: title, section, issue, date and a link to the instrument's PDF.
-    The text is not extracted or stored, the detail page says so, and no AI analysis is run
-    on these records (the engine refuses records without source text). Quebec comment
-    periods are not extracted; the regulatory page tells users to open the notice.
+    *Gazette officielle du Québec*, Partie 2. Each instrument's text is extracted from its
+    official PDF: all 124 records in the last 6 issues, 0 errors, also verified through the
+    cron route inside the production server.
+    - The PDFs are encrypted against modification only. Their permission flags allow
+      copying and text extraction, and the connector checks that flag on every file; a PDF
+      that forbids it is kept as an index-only record and the detail page says so.
+    - From the notice's own wording: comment periods of draft regulations (4 of 5 drafts;
+      the fifth is a regulation filed under the wrong heading, per the issue's erratum),
+      coming-into-force dates of regulations and orders (9 of 9 regulations, 6 orders) and
+      enabling acts. Computed dates are shown with the wording they came from; dates the
+      text gives directly are marked as stated. Clauses with exceptions are left unset.
+    - The notice's purpose and impact sentences are shown verbatim, labeled "as stated in
+      the notice".
+    - Storing text that was always published is recorded as a "retrieval", not as a change
+      at the source, and is never alerted on.
 - **Quebec government news.** Communiqués from the Gouvernement du Québec RSS feed
   (`quebec.ca/fil-de-presse.rss`). Statements from parliamentary party wings and parties
   published on the same feed are excluded: they are not government announcements. Media
   advisories are labeled as such.
 - **Explainable relevance ranking.** Each organization's score comes with point-by-point
-  reasons. For a construction profile: 8 critical, 47 high, 124 medium and 654 low out of
+  reasons. For a construction profile: 8 critical, 48 high, 114 medium and 663 low out of
   833. Administrative instruments (appointments, delegations, designations) are capped at
-  Medium.
+  Medium, and stay Low when they mention your subjects only in their full text.
 - **Detail pages.** The three panels are visibly separate:
   - **VERIFIED FACTS**
   - **AI ANALYSIS**: shows its honest state when not configured, not in plan, failed or stale
@@ -138,9 +149,15 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
 
 ## Not built (incomplete)
 
-- **Gazette officielle du Québec full text.** Records are an index only; the PDF text is
-  not extracted, so there is no text search inside Quebec regulations, no comment-period
-  extraction and no AI analysis for them. Partie 1 (notices) is not ingested.
+- **Gazette officielle du Québec, Partie 1.** Not ingested: the site's robots.txt
+  disallows it.
+- **Long Quebec instruments.** Stored text stops at 40,000 characters, as for the Canada
+  Gazette (2 of 124 instruments, both large tables). Dates are derived from the full text
+  before it is cut, and the detail page says when text was cut.
+- **Quebec draft → final linking.** A regulation's notice names the issue in which its
+  draft appeared, but the two records are not linked.
+- **AI analysis of Quebec Gazette text.** The records now qualify for analysis, but, like
+  all AI analysis, it has not been run against the live API.
 - **Quebec news history.** The RSS feed only carries the most recent releases; older
   releases are not back-filled.
 - **Municipal coverage.** None. Montréal is listed only as a planned source, and the product
@@ -177,8 +194,15 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
   `scripts/local-db.sh` now creates UTF8 databases and warns about old ones, and the test
   suite refuses a non-UTF8 database.
 - **Ministerial titles as evidence.** Quebec releases signed by, for example, "la ministre
-  responsable de l'Habitation" were classified as housing news. French portfolio titles and
-  ministerial-office publishers ("Cabinet du ministre …") are no longer used as evidence.
+  responsable de l'Habitation" were classified as housing news. French portfolio titles,
+  ministry names ("ministère du Développement économique, de l'Innovation et de
+  l'Énergie", followed through all their parts) and ministerial-office publishers
+  ("Cabinet du ministre …") are no longer used as evidence.
+- **Appointment decrees ranked Medium.** Once Gazette text was stored, deputy-minister
+  appointments matched sector terms in their body. They now stay Low unless the title or
+  summary names the subject. A dangerous-goods trucking order kept its transport topic
+  through new French and English terms (camions, matières dangereuses, trucks, dangerous
+  goods).
 - **Over-ranking.** 80+ items ranked "critical" for one profile. Fixed by recalibrating the
   scoring (primary vs secondary topics, an overlap cap and a significance gate for
   critical).

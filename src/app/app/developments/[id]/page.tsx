@@ -139,29 +139,45 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
                   <Fact label="Section">{reg.section as string}</Fact>
                   <Fact label="Enabling act">{reg.enabling_act as string}</Fact>
                   <Fact label="Registration">{reg.registration_number as string}</Fact>
-                  <Fact label="Comment period">{reg.comment_period_days ? `${reg.comment_period_days} days${reg.comment_deadline ? ` — closes ${fmtDate(reg.comment_deadline as Date)} (computed from publication date)` : ""}` : null}</Fact>
+                  <Fact label="Comment period">{reg.comment_period_days ? (
+                    <>
+                      {`${reg.comment_period_days} days${reg.comment_deadline ? ` — closes ${fmtDate(reg.comment_deadline as Date)} (computed from the publication date)` : ""}`}
+                      {reg.comment_basis ? <span className="mt-0.5 block text-xs text-muted">Notice wording: « {reg.comment_basis as string} »</span> : null}
+                    </>
+                  ) : null}</Fact>
                 </>
               ) : null}
               {!leg && !reg ? <Fact label="Published">{fmtDate(item.published_at)}</Fact> : null}
-              <Fact label="In force / effective">{item.effective_at ? `${fmtDate(item.effective_at)} (as stated in the source)` : null}</Fact>
+              <Fact label="In force / effective">{item.effective_at ? (
+                reg?.effective_basis ? (
+                  <>
+                    {fmtDate(item.effective_at)}
+                    {reg.issue_date && new Date(item.effective_at) < new Date(reg.issue_date as Date) ? " — earlier than the publication date (retroactive, as the text states)" : ""}
+                    <span className="mt-0.5 block text-xs text-muted">{reg.effective_basis as string}</span>
+                  </>
+                ) : `${fmtDate(item.effective_at)} (as stated in the source)`
+              ) : null}</Fact>
               <Fact label="Jurisdiction">{full.jurisdiction_name as string}</Fact>
             </dl>
             {item.summary ? (
               <div className="mt-4">
-                <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">Official summary</div>
+                <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">{item.source_id === "qc-gazette-officielle" ? "Purpose and impact, as stated in the notice" : "Official summary"}</div>
                 <div className="prose-intel whitespace-pre-line text-sm">{item.summary}</div>
               </div>
             ) : null}
             {full.body_text ? (
               <details className="mt-4 rounded border border-line bg-ink-900/60">
                 <summary className="cursor-pointer px-3 py-2 text-xs text-muted hover:text-fg">Source text as retrieved ({(full.body_text as string).length.toLocaleString("en-CA")} characters)</summary>
+                {(full.body_text as string).length >= 40000 ? (
+                  <p className="px-3 pb-2 text-xs text-signal-amber">Stored text stops at 40,000 characters. The official document has the complete text.</p>
+                ) : null}
                 <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap px-3 pb-3 font-sans text-xs leading-relaxed text-fg-2">{full.body_text as string}</pre>
               </details>
             ) : null}
             {!hasText ? (
               <div className="mt-4">
                 <Notice tone="blue" title="The text of this instrument is not stored here">
-                  Only the official index entry is recorded (title, publication, section and date). Read the full text in the{" "}
+                  Only the official index entry is recorded (title, publication, section and date){item.source_id === "qc-gazette-officielle" ? ": this PDF's text has not been extracted (the file does not permit it, or retrieval has not completed)" : ""}. Read the full text in the{" "}
                   <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="text-signal-blue hover:underline">official document</a>.
                 </Notice>
               </div>

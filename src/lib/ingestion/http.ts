@@ -81,7 +81,16 @@ export function retryAfterMs(header: string | null): number | null {
 }
 
 export async function fetchText(url: string, opts: FetchOptions = {}): Promise<string> {
-  const { timeoutMs = 30000, retries = 2, accept = "*/*" } = opts;
+  const { bytes, contentType } = await fetchBytes(url, opts);
+  return decodeBody(bytes, contentType);
+}
+
+/**
+ * Fetches a resource as bytes, with the same robots.txt check, throttle and retry rules
+ * as fetchText. `maxBytes` rejects oversized responses instead of buffering them.
+ */
+export async function fetchBytes(url: string, opts: FetchOptions & { maxBytes?: number } = {}): Promise<{ bytes: Uint8Array; contentType: string | null }> {
+  const { timeoutMs = 30000, retries = 2, accept = "*/*", maxBytes } = opts;
   const ua = process.env.INGEST_USER_AGENT ?? "NorthlinePolicyIntelligence/0.1 (official-source monitoring)";
   const throttledFetch: typeof fetch = async (input, init) => {
     await throttle(String(input));
@@ -103,7 +112,15 @@ export async function fetchText(url: string, opts: FetchOptions = {}): Promise<s
         throw new FetchError(`HTTP ${res.status}`, url, res.status);
       }
       if (!res.ok) throw Object.assign(new FetchError(`HTTP ${res.status}`, url, res.status), { permanent: true });
-      return decodeBody(await res.arrayBuffer(), res.headers.get("content-type"));
+      const declared = Number(res.headers.get("content-length") ?? 0);
+      if (maxBytes && declared > maxBytes) {
+        throw Object.assign(new FetchError(`Response too large (${declared} bytes)`, url, res.status), { permanent: true });
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (maxBytes && bytes.byteLength > maxBytes) {
+        throw Object.assign(new FetchError(`Response too large (${bytes.byteLength} bytes)`, url, res.status), { permanent: true });
+      }
+      return { bytes, contentType: res.headers.get("content-type") };
     } catch (e) {
       lastErr = e;
       if ((e as { permanent?: boolean }).permanent) break;
