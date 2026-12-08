@@ -1,0 +1,150 @@
+/**
+ * Explainable significance (intrinsic to a development) and relevance
+ * (specific to an organization's intelligence profile). Every point awarded
+ * produces a human-readable reason; there is no opaque model score.
+ */
+import { matchKeywords } from "./classify";
+import { BILL_STATUSES, type BillStatus } from "./legislation/status";
+import { INDUSTRY_BY_SLUG, TOPIC_BY_SLUG, type IndustrySlug } from "./taxonomy";
+
+export type Priority = "critical" | "high" | "medium" | "low";
+export interface Reason { factor: string; label: string; points: number }
+
+export interface SignificanceInput {
+  type: string;
+  status?: string | null;
+  isGovernmentBill?: boolean | null;
+  title: string;
+  summary?: string | null;
+  topicsCount: number;
+}
+
+export function computeSignificance(d: SignificanceInput): { score: number; reasons: Reason[] } {
+  const reasons: Reason[] = [];
+  const add = (factor: string, label: string, points: number) => reasons.push({ factor, label, points });
+
+  switch (d.type) {
+    case "bill":
+      if (d.isGovernmentBill) add("type", "Government bill — introduced by the government, which normally controls the legislative agenda", 45);
+      else add("type", "Private member's or Senate public bill — historically far fewer of these become law", 20);
+      break;
+    case "regulation_final": add("type", "Final regulation registered in the Canada Gazette, Part II — legally binding", 50); break;
+    case "regulation_proposed": add("type", "Proposed regulation — published for comment; not yet in force", 45); break;
+    case "consultation": add("type", "Official consultation — opportunity to make representations", 40); break;
+    case "order": add("type", "Order, decision or ruling by a government body", 35); break;
+    case "notice": add("type", "Official notice published by a government institution", 22); break;
+    case "announcement": add("type", "Government announcement — statements of intent are not enacted policy or allocated funding", 22); break;
+    default: add("type", "Other official publication", 15);
+  }
+
+  if (d.type === "bill" && d.status && d.status in BILL_STATUSES) {
+    const st = d.status as BillStatus;
+    const stagePoints: Partial<Record<BillStatus, number>> = {
+      royal_assent: 25, in_force: 25, passed: 20, passed_one_chamber: 15, under_consideration: 10, in_committee: 8, introduced: 3,
+      outside_order_of_precedence: -12, pro_forma: -40, defeated: -15, not_proceeded: -15, died_on_order_paper: -15,
+    };
+    const p = stagePoints[st] ?? 0;
+    if (p !== 0) add("stage", `Legislative stage: ${BILL_STATUSES[st].label}`, p);
+  }
+
+  const text = `${d.title} ${d.summary ?? ""}`;
+  if (d.type === "announcement" && /\$\s?\d|\d+(\.\d+)?\s?(million|billion|milliards?|millions?)/i.test(text)) {
+    add("financial", "Mentions a dollar amount (an announced amount is not necessarily approved or allocated funding)", 10);
+  }
+  if (d.topicsCount >= 3) add("breadth", "Touches several policy areas", 5);
+
+  const score = Math.max(0, Math.min(100, reasons.reduce((s, r) => s + r.points, 0)));
+  return { score, reasons };
+}
+
+export interface RelevanceProfile {
+  industries: string[];
+  jurisdictions: string[];
+  topics: string[];
+  keywords: string[];
+}
+
+export interface RelevanceDevelopment {
+  title: string;
+  titleAlt?: string | null;
+  summary?: string | null;
+  body?: string | null;
+  institution?: string | null;
+  jurisdictionCode: string;
+  industries: string[];
+  topics: string[];
+  significance: number;
+  deadlineAt?: Date | null;
+  lastChangedAt?: Date | null;
+  type: string;
+  status?: string | null;
+}
+
+export function priorityFor(score: number): Priority {
+  if (score >= 75) return "critical";
+  if (score >= 55) return "high";
+  if (score >= 35) return "medium";
+  return "low";
+}
+
+export function computeRelevance(
+  d: RelevanceDevelopment,
+  p: RelevanceProfile,
+  now: Date = new Date(),
+): { score: number; priority: Priority; reasons: Reason[] } {
+  const reasons: Reason[] = [];
+  const add = (factor: string, label: string, points: number) => reasons.push({ factor, label, points });
+
+  const industryHits = d.industries.filter((i) => p.industries.includes(i));
+  if (industryHits.length) {
+    const names = industryHits.map((i) => INDUSTRY_BY_SLUG[i as IndustrySlug]?.name ?? i).join(", ");
+    add("industry", `Concerns your industry: ${names}`, 30);
+  }
+  const topicHits = d.topics.filter((t) => p.topics.includes(t));
+  if (topicHits.length) {
+    const names = topicHits.map((t) => TOPIC_BY_SLUG[t]?.name ?? t).join(", ");
+    add("topic", `Matches your tracked topics: ${names}`, Math.min(30, 18 + 6 * (topicHits.length - 1)));
+  }
+  const kw = matchKeywords(p.keywords, { title: d.title, titleAlt: d.titleAlt, summary: d.summary, body: d.body, institution: d.institution });
+  if (kw.length) add("keyword", `Mentions your keywords: ${kw.slice(0, 5).map((k) => `“${k}”`).join(", ")}`, 25);
+
+  const subjectMatch = industryHits.length > 0 || topicHits.length > 0 || kw.length > 0;
+
+  if (p.jurisdictions.includes(d.jurisdictionCode)) {
+    add("jurisdiction", d.jurisdictionCode === "CA" ? "Federal measure — you monitor federal developments" : "In a jurisdiction you operate in", 12);
+  } else if (d.jurisdictionCode === "CA") {
+    add("jurisdiction", "Federal measure — applies across Canada, including your jurisdictions", 6);
+  } else {
+    add("jurisdiction", "Outside your selected jurisdictions", -15);
+  }
+
+  const sig = Math.round(d.significance * 0.3);
+  if (sig) add("significance", `Regulatory/legislative significance ${d.significance}/100`, sig);
+
+  if (d.deadlineAt && d.deadlineAt > now) {
+    const days = Math.ceil((d.deadlineAt.getTime() - now.getTime()) / 86400000);
+    if (days <= 7) add("urgency", `Deadline in ${days} day${days === 1 ? "" : "s"}`, 15);
+    else if (days <= 30) add("urgency", `Deadline in ${days} days`, 10);
+    else add("urgency", `Open for comment until ${d.deadlineAt.toISOString().slice(0, 10)}`, 4);
+  }
+  if (d.lastChangedAt && now.getTime() - d.lastChangedAt.getTime() < 7 * 86400000) {
+    add("recency", "Changed in the last 7 days", 5);
+  }
+  if (d.type === "bill" && ["defeated", "not_proceeded", "died_on_order_paper", "pro_forma"].includes(d.status ?? "")) {
+    add("stage", "Bill is no longer advancing", -15);
+  }
+
+  let score = reasons.reduce((s, r) => s + r.points, 0);
+  if (!subjectMatch) {
+    score = Math.min(score, 25);
+    reasons.push({ factor: "gate", label: "No match with your industries, topics or keywords — capped at low priority", points: 0 });
+  }
+  score = Math.max(0, Math.min(100, score));
+  return { score, priority: priorityFor(score), reasons };
+}
+
+export function relevanceHeadline(reasons: Reason[], priority: Priority): string {
+  const top = reasons.filter((r) => r.points > 0 && ["industry", "topic", "keyword"].includes(r.factor)).map((r) => r.label);
+  const why = top[0] ?? reasons.find((r) => r.points > 0)?.label ?? "general monitoring";
+  return `${priority[0].toUpperCase()}${priority.slice(1)} relevance — ${why.charAt(0).toLowerCase()}${why.slice(1)}`;
+}
