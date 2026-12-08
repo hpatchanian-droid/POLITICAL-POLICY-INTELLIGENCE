@@ -165,6 +165,17 @@ try {
     if (!/^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/.+\.pdf$/.test(pdf ?? "")) throw new Error(`unexpected official link ${pdf}`);
   });
 
+  await step("Quebec final regulation links to the draft it cites, and back", async () => {
+    await page.goto(`${BASE}/app/regulatory?jurisdiction=CA-QC&type=regulation_final&q=${encodeURIComponent("revenus bruts annuels")}`);
+    await page.locator('a[href^="/app/developments/"]').first().click();
+    await page.waitForURL("**/app/developments/*");
+    const draft = page.getByRole("link", { name: /Published as a draft on Jun(e)? 30, 2026, page 3882/ });
+    await draft.waitFor({ timeout: 15000 });
+    await draft.click();
+    await page.waitForURL("**/app/developments/*");
+    await page.getByRole("link", { name: /Made as a final regulation on Dec(ember)? 2, 2026/ }).waitFor({ timeout: 15000 });
+  });
+
   await step("Quebec government news is searchable (accent-insensitive)", async () => {
     await page.goto(`${BASE}/app/search?q=${encodeURIComponent("autorite des marches publics")}`);
     await expectText(page, "AMP");

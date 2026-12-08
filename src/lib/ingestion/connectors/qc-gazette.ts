@@ -225,6 +225,20 @@ export function extractQcNoticePurpose(text: string): string | null {
   return parts.length ? parts.join("\n\n") : null;
 }
 
+/**
+ * Where an instrument's earlier draft was published, as its text states:
+ *   "le projet de règlement a été publié à la page 3812 de la Gazette officielle du Québec du 30 juin 2026"
+ *   "Un projet de ce règlement a été publié conformément aux articles 10 et 11 de la Loi sur les
+ *    règlements (RLRQ, c. R-18.1), à la Partie 2 de la Gazette officielle du Québec du 12 août 2026"
+ */
+export function extractQcDraftReference(text: string): { issueDate: string; page: number | null; basis: string } | null {
+  const m = /\b(?:un\s+|le\s+)?projet(?:\s+de\s+(?:ce\s+)?r[èe]glement)?\s+a\s+[ée]t[ée]\s+publi[ée][\s\S]{0,220}?(?:[àa]\s+la\s+page\s+(\d(?:[\d\u00a0\u202f ]{0,6}\d)?)\s+de\s+la\s+|[àa]\s+la\s+Partie\s+2\s+de\s+la\s+)Gazette\s+officielle\s+du\s+Qu[ée]bec\s+du\s+(\d{1,2}(?:er)?\s+[a-zéû]+\s+\d{4})/i.exec(text);
+  if (!m) return null;
+  const issueDate = parseFrenchDate(m[2]);
+  if (!issueDate) return null;
+  return { issueDate, page: m[1] ? Number(m[1].replace(/\D/g, "")) : null, basis: m[0].replace(/\s+/g, " ").trim() };
+}
+
 export interface QcGazetteText {
   status: "ok" | "copy_not_permitted" | "too_large" | "error" | "not_attempted";
   text: string | null;
@@ -278,14 +292,22 @@ async function instrumentText(ctx: ConnectorContext, pdfUrl: string, type: Devel
 }
 
 const issuesToRead = () => Number(process.env.QC_GAZETTE_ISSUES ?? 6);
+/**
+ * Older issues read for draft regulations only (about six months of weekly issues), so a
+ * final regulation can be linked to the draft it cites: drafts precede finals by at least
+ * the 45-day comment period, usually by several months.
+ */
+const draftIssuesToRead = () => Number(process.env.QC_GAZETTE_DRAFT_ISSUES ?? 26);
 
 export const qcGazetteConnector: Connector = {
   sourceId: "qc-gazette-officielle",
   async *fetch(ctx) {
-    const issues = parseQcGazetteList(await fetchText(QC_GAZETTE_LIST)).slice(0, issuesToRead());
+    const full = issuesToRead();
+    const issues = parseQcGazetteList(await fetchText(QC_GAZETTE_LIST)).slice(0, Math.max(full, draftIssuesToRead()));
     if (!issues.length) throw new Error("No issues found on the Gazette officielle Partie 2 list — format may have changed");
     const budget = { left: ctx.limits.maxDetailFetches };
-    for (const issue of issues) {
+    for (const [index, issue] of issues.entries()) {
+      const draftsOnly = index >= full;
       let parsed: ReturnType<typeof parseQcGazetteIssue>;
       try {
         parsed = parseQcGazetteIssue(await fetchText(issue.detailUrl), QC_GAZETTE_BASE);
@@ -293,12 +315,17 @@ export const qcGazetteConnector: Connector = {
         ctx.reportError({ url: issue.detailUrl, message: `issue page failed: ${(e as Error).message}` });
         continue;
       }
-      ctx.log(`Gazette officielle no ${issue.number} (${issue.date}): ${parsed.entries.length} entries`);
-      for (const en of parsed.entries) {
+      const entries = draftsOnly ? parsed.entries.filter((e) => qcGazetteType(e.section).type === "regulation_proposed") : parsed.entries;
+      ctx.log(`Gazette officielle no ${issue.number} (${issue.date}): ${entries.length} ${draftsOnly ? "draft regulations (older issue, drafts only)" : "entries"}`);
+      for (const en of entries) {
         try {
           const t = qcGazetteType(en.section);
           const { result: tx, backfill } = await instrumentText(ctx, en.pdfUrl, t.type, issue.date, budget);
           const cif = tx.comingIntoForce;
+          // Finals cite their draft; a draft re-published for government approval cites the
+          // body's earlier draft.
+          const draft = (t.type === "regulation_final" || t.type === "regulation_proposed") && tx.text
+            ? extractQcDraftReference(tx.text) : null;
           const record: NormalizedRecord = {
             externalId: en.pdfUrl,
             type: t.type,
@@ -326,6 +353,9 @@ export const qcGazetteConnector: Connector = {
               commentDeadline: tx.comment?.deadline ?? null,
               commentBasis: tx.comment?.basis ?? null,
               effectiveBasis: cif ? `${cif.computed ? "Computed from the publication date: " : ""}« ${cif.basis} »` : null,
+              gazettePage: en.page,
+              draftIssueDate: draft?.issueDate ?? null,
+              draftPage: draft?.page ?? null,
             },
             references: [
               { label: `${QC_GAZETTE_PUBLICATION} — no ${issue.number} (${issue.date}), table des matières`, url: issue.detailUrl, kind: "publication" },

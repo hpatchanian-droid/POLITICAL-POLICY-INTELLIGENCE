@@ -43,11 +43,16 @@ CLI scripts. There is no separate worker service.
   - `development_changes` holds typed diffs (status change, deadline set, text change and so
     on). Alerts are generated from it.
   - `development_events`: legislative stages and votes with dates.
-  - `development_references`, `development_relations`: linked records.
+  - `development_references`: official documents. `development_relations`: links between
+    records; Québec instruments are linked to the earlier draft they cite (`earlier_draft`
+    and `later_version`, see `src/lib/ingestion/links.ts`).
   - `legislation`: bill number, chamber, normalized status plus the source's own stage
     wording, and royal assent and coming-into-force facts.
   - `regulatory_items`: Gazette part, regulation number (SOR/SI), enabling act and
-    consultation deadline.
+    consultation deadline. For the Gazette officielle du Québec, also the page an
+    instrument starts on and the draft it cites
+    (issue and page). These derived fields are not part of the content hash, so adding or
+    refining them never reads as a change at the source.
   - `development_places`: places named in a development's text (place id, name, kind,
     province, coordinates, `dateline` or `named`, and the passage it came from). Rewritten
     on every ingest and reclassify. Readable by any signed-in user; written only by the
@@ -107,7 +112,7 @@ Hardening in migration 4:
   | `ca-news` | Government of Canada news API | |
   | `qc-assnat-bills` | Assemblée nationale du Québec bills | Stages, authors, current and previous sessions |
   | `qc-news` | Gouvernement du Québec press-release RSS | Excludes party statements; media advisories labeled |
-  | `qc-gazette-officielle` | Gazette officielle du Québec, Partie 2 | Last `QC_GAZETTE_ISSUES` issues (default 6) from the HTML index; each instrument's text extracted from its official PDF (`pdf.ts`), with comment period, coming into force, enabling act and notice purpose read from the text |
+  | `qc-gazette-officielle` | Gazette officielle du Québec, Partie 2 | Last `QC_GAZETTE_ISSUES` issues (default 6) from the HTML index, plus draft regulations only from older issues up to `QC_GAZETTE_DRAFT_ISSUES` (default 26) so finals can be linked to the drafts they cite; each instrument's text extracted from its official PDF (`pdf.ts`), with comment period, coming into force, enabling act and notice purpose read from the text |
 
 - **PDF text (`pdf.ts`):** text is extracted with pdf.js (`unpdf`) only when the PDF's
   permission flags allow copying (ISO 32000-1, bit 5). Otherwise the connector gets
@@ -307,3 +312,10 @@ words.
   are placed greedily without overlap, and a table repeats the data for screen readers and
   keyboard users. Priority colours come from the organization's own `relevance_scores`;
   DEMO records are excluded like everywhere else.
+
+## Dates
+
+Instants (`timestamptz`: published, deadline, effective) are shown in Eastern time.
+Calendar days (`date`: a Gazette issue date, a comment deadline) are read from Postgres as
+`YYYY-MM-DD` strings (`src/lib/db.ts`) and shown as that day in any time zone.
+

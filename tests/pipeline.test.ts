@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { adminDb, closeDb, withUser } from "@/lib/db";
-import { upsertRecord } from "@/lib/ingestion/pipeline";
+import { contentHashOf, upsertRecord } from "@/lib/ingestion/pipeline";
+import { matchQcDraft } from "@/lib/ingestion/links";
+import { fmtDate } from "@/lib/format";
 import type { NormalizedRecord } from "@/lib/ingestion/types";
 import { recomputeRelevance } from "@/lib/relevance";
 import { deliverEmails, generateNotifications, kindFor } from "@/lib/notify";
@@ -172,3 +174,63 @@ describe("alerts", () => {
     expect(randomUUID()).toBeTruthy();
   });
 });
+
+describe("Gazette officielle du Québec: draft ↔ final links", () => {
+  const n = Math.floor(Math.random() * 1e6);
+  const qc = (o: Partial<NormalizedRecord> & { externalId: string }): NormalizedRecord => ({
+    type: "regulation_proposed", title: "Table des revenus bruts annuels", summary: null, language: "fr",
+    jurisdictionCode: "CA-QC", status: "published", statusLabel: "Projets de règlement",
+    sourceUrl: `https://www.publicationsduquebec.gouv.qc.ca/test/${o.externalId}.pdf`, raw: {},
+    ...o,
+  });
+  const upsertQc = (r: NormalizedRecord) => adminDb().begin((tx) => upsertRecord(tx as never, "qc-gazette-officielle", r));
+  const relations = async (id: string) => (await adminDb()`select relation, related_id from public.development_relations where development_id = ${id}`)
+    .map((r) => `${r.relation}:${r.related_id}`);
+
+  it("matches by page, or by identical title when no page is cited, and never guesses", () => {
+    const drafts = [{ id: "a", title: "Table A", page: 3812 }, { id: "b", title: "Table B", page: 3882 }, { id: "c", title: "Table B", page: 3900 }];
+    expect(matchQcDraft({ title: "x", draftPage: 3882 }, drafts)).toBe("b");
+    expect(matchQcDraft({ title: "TABLE a", draftPage: null }, drafts)).toBe("a");
+    expect(matchQcDraft({ title: "Table B", draftPage: null }, drafts)).toBeNull(); // two candidates
+    expect(matchQcDraft({ title: "x", draftPage: 1 }, drafts)).toBeNull();
+  });
+
+  it("links a final to the draft it cites, whichever arrives first", async () => {
+    // Final first: no draft stored yet, the citation is kept.
+    const final = await upsertQc(qc({
+      externalId: `final-${n}`, type: "regulation_final", statusLabel: "Règlements",
+      regulatory: { publication: "Gazette officielle du Québec", issueDate: "2026-12-02", gazettePage: 6266, draftIssueDate: "2026-06-30", draftPage: 38 + n },
+    }));
+    expect(await relations(final.id)).toEqual([]);
+    const other = await upsertQc(qc({ externalId: `other-${n}`, regulatory: { publication: "Gazette officielle du Québec", issueDate: "2026-06-30", gazettePage: 39 + n } }));
+    const draft = await upsertQc(qc({ externalId: `draft-${n}`, regulatory: { publication: "Gazette officielle du Québec", issueDate: "2026-06-30", gazettePage: 38 + n } }));
+    expect(await relations(final.id)).toEqual([`earlier_draft:${draft.id}`]);
+    expect(await relations(draft.id)).toEqual([`later_version:${final.id}`]);
+    expect(await relations(other.id)).toEqual([]);
+    // Re-reading the final (unchanged) keeps one link.
+    const again = await upsertQc(qc({
+      externalId: `final-${n}`, type: "regulation_final", statusLabel: "Règlements",
+      regulatory: { publication: "Gazette officielle du Québec", issueDate: "2026-12-02", gazettePage: 6266, draftIssueDate: "2026-06-30", draftPage: 38 + n },
+    }));
+    expect(again.outcome).toBe("unchanged");
+    expect(await relations(final.id)).toHaveLength(1);
+  });
+
+  it("derived fields are not part of the content hash", () => {
+    const base = qc({ externalId: "h", regulatory: { publication: "Gazette officielle du Québec", issueDate: "2026-06-30" } });
+    const derived = { ...base, regulatory: { ...base.regulatory!, gazettePage: 1, draftIssueDate: "2026-01-01", draftPage: 2 } };
+    expect(contentHashOf(derived)).toBe(contentHashOf(base));
+  });
+});
+
+describe("calendar dates", () => {
+  it("date columns come back as calendar days and display as that day (not the previous one in Eastern time)", async () => {
+    const [r] = await adminDb()`select '2026-12-02'::date as d, ${new Date("2026-06-30T00:00:00Z")}::date as from_date`;
+    expect(r.d).toBe("2026-12-02");
+    expect(r.from_date).toBe("2026-06-30");
+    expect(fmtDate(r.d as string)).toBe("Dec 2, 2026");
+    // Instants are still shown in Eastern time.
+    expect(fmtDate(new Date("2026-12-02T03:00:00Z"))).toBe("Dec 1, 2026");
+  });
+});
+

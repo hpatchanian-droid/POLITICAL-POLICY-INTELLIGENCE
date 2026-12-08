@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { extractPdfText } from "@/lib/ingestion/pdf";
 import {
   QC_GAZETTE_MAX_BODY, analyzeQcGazetteText, cleanQcGazetteText, extractQcComingIntoForce,
-  extractQcCommentPeriod, extractQcEnablingActs, extractQcNoticePurpose,
-} from "@/lib/ingestion/connectors/qc-gazette";
+  extractQcCommentPeriod, extractQcEnablingActs, extractQcNoticePurpose, extractQcDraftReference } from "@/lib/ingestion/connectors/qc-gazette";
 import { fixtureBytes } from "./helpers";
 
 // Real instrument PDFs from the Gazette officielle du Québec, Partie 2, saved on 2026-12-08:
@@ -115,3 +114,22 @@ describe("Gazette officielle du Québec — instrument text", () => {
     expect(extractQcNoticePurpose("Avis est donné. Des renseignements peuvent être obtenus.")).toBeNull();
   });
 });
+
+describe("draft citations in final instruments", () => {
+  it("reads the issue and page a final regulation cites", () => {
+    const t = "Conformément aux articles 10 et 11 de la Loi sur les règlements (chapitre R-18.1), le projet de règlement a été publié à la page 3812 de la Gazette officielle du Québec du 30 juin 2026 avec avis qu’à l’expiration";
+    expect(extractQcDraftReference(t)).toMatchObject({ issueDate: "2026-06-30", page: 3812 });
+  });
+
+  it("reads an issue-only citation across line breaks, and pages with a thin space", () => {
+    const t = "Un projet de ce règlement a été publié conformément aux articles 10 et 11 de la Loi sur les règlements (RLRQ, c. R-18.1), à la Partie 2 de la Gazette\nofficielle du Québec du 12 août 2026, avec avis";
+    expect(extractQcDraftReference(t)).toMatchObject({ issueDate: "2026-08-12", page: null });
+    expect(extractQcDraftReference("le projet de règlement a été publié à la page 6\u202f197 de la Gazette officielle du Québec du 2 décembre 2026"))
+      .toMatchObject({ issueDate: "2026-12-02", page: 6197 });
+  });
+
+  it("finds nothing in a text that cites no draft", () => {
+    expect(extractQcDraftReference("Le présent règlement entre en vigueur le quinzième jour qui suit la date de sa publication.")).toBeNull();
+  });
+});
+

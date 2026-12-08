@@ -15,6 +15,12 @@ import { env } from "./env";
 type Sql = postgres.Sql<Record<string, unknown>>;
 export type Tx = postgres.TransactionSql<Record<string, unknown>>;
 
+const DATE_AS_STRING = {
+  to: 1082, from: [1082],
+  serialize: (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v)),
+  parse: (v: string): unknown => v,
+};
+
 const globalForDb = globalThis as unknown as { __northlineSql?: Sql };
 
 export function adminDb(): Sql {
@@ -26,7 +32,11 @@ export function adminDb(): Sql {
       prepare: !/pooler\.supabase|:6543\//.test(url), // transaction-mode pooler does not support prepared statements
       onnotice: () => {},
       transform: { undefined: null },
-    });
+      // `date` columns (a Gazette issue date, a comment deadline) are calendar days, not
+      // instants: keep them as "YYYY-MM-DD" strings. Parsed as Dates they become UTC
+      // midnight, which shows as the previous day in Eastern time.
+      types: { date: DATE_AS_STRING },
+    }) as unknown as Sql;
   }
   return globalForDb.__northlineSql;
 }

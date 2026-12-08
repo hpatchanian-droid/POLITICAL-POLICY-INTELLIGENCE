@@ -7,6 +7,7 @@ import { adminDb, type Tx } from "../db";
 import { classify } from "../classify";
 import { computeSignificance } from "../scoring";
 import { writePlaces } from "../geo/store";
+import { QC_GAZETTE_SOURCE, linkQcDrafts } from "./links";
 import { getConnector } from "./registry";
 import type { ConnectorContext, NormalizedRecord } from "./types";
 import { sha256, stableStringify } from "./util";
@@ -16,7 +17,23 @@ export type UpsertOutcome = { id: string; outcome: "created" | "updated" | "unch
 export function contentHashOf(r: NormalizedRecord): string {
   const { raw: _raw, backfill: _backfill, ...rest } = r;
   void _raw; void _backfill;
+  if (rest.regulatory) {
+    // Derived fields are excluded, so adding or refining one never reads as a source change.
+    const { gazettePage: _p, draftIssueDate: _d, draftPage: _dp, ...reg } = rest.regulatory;
+    void _p; void _d; void _dp;
+    return sha256(stableStringify({ ...rest, regulatory: reg }));
+  }
   return sha256(stableStringify(rest));
+}
+
+/** Writes the derived regulatory fields and the draft ↔ final links (also for unchanged records). */
+async function writeDerived(tx: Tx, id: string, sourceId: string, r: NormalizedRecord) {
+  const g = r.regulatory;
+  if (!g) return;
+  await tx`update public.regulatory_items set gazette_page = ${g.gazettePage ?? null},
+      draft_issue_date = ${g.draftIssueDate ?? null}, draft_page = ${g.draftPage ?? null}
+    where development_id = ${id}`;
+  if (sourceId === QC_GAZETTE_SOURCE) await linkQcDrafts(tx, id);
 }
 
 function iso(d: Date | null | undefined): string | null {
@@ -121,6 +138,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
     const id = row.id as string;
     await writeChildren(tx, id, r);
     await writePlaces(tx, id, { title: r.title, summary: r.summary, body: r.bodyText, sourceId: sourceId });
+    await writeDerived(tx, id, sourceId, r);
     await tx`insert into public.development_versions (development_id, version, content_hash, snapshot)
              values (${id}, 1, ${hash}, ${tx.json(snapshot(r))})`;
     await tx`insert into public.development_changes (development_id, change_type, summary, new_value)
@@ -133,6 +151,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
     // A fresh read of immutable text is kept, so later runs reuse it instead of re-fetching.
     if (r.backfill) await tx`update public.developments set last_retrieved_at = now(), raw = ${tx.json(r.raw as never)} where id = ${id}`;
     else await tx`update public.developments set last_retrieved_at = now() where id = ${id}`;
+    await writeDerived(tx, id, sourceId, r);
     return { id, outcome: "unchanged", changes: [] };
   }
 
@@ -187,6 +206,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
     where id = ${id}`;
   await writeChildren(tx, id, r);
   await writePlaces(tx, id, { title: r.title, summary: r.summary, body: r.bodyText, sourceId: sourceId });
+  await writeDerived(tx, id, sourceId, r);
   await tx`insert into public.development_versions (development_id, version, content_hash, snapshot)
            values (${id}, ${newVersion}, ${hash}, ${tx.json(snapshot(r))})`;
   for (const c of changes) {

@@ -13,9 +13,9 @@ Nothing in this list is claimed as working unless a test or a manual run exercis
 |---|---|
 | `npm run typecheck` (tsc, strict) | Pass, 0 errors |
 | `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
-| `npm test` (Vitest, against real Postgres 16, UTF8) | **13 files, 138 tests, all passing** |
+| `npm test` (Vitest, against real Postgres 16, UTF8) | **13 files, 145 tests, all passing** |
 | `npm run build` (Next.js production build) | Pass |
-| `npm run e2e` (Playwright against `next start`) | **21/21 steps passing** |
+| `npm run e2e` (Playwright against `next start`) | **22/22 steps passing** |
 | Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
 | Live ingestion, all 7 operational sources | Success, 0 errors; robots.txt enforced; re-runs report records unchanged |
 
@@ -29,8 +29,8 @@ Test suites:
 | `decode` | Charset decoding (stray invalid byte, legacy encodings, BOM) |
 | `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
 | `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index, Canada.ca news API feed and a news release). The Canada.ca pages were saved with the connector's own HTTP client after canada.ca refused a generic page-saving tool |
-| `qc-gazette-text` | Text extraction from **real Gazette officielle du Québec PDFs** (a draft regulation, a regulation and a ministerial order): header removal, hyphenation, comment period, coming into force, enabling act, notice purpose; a PDF that forbids copying yields no text |
-| `pipeline` | Insert, version and typed change detection; places named in the text stored and replaced when the text changes; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
+| `qc-gazette-text` | Text extraction from **real Gazette officielle du Québec PDFs** (a draft regulation, a regulation and a ministerial order): header removal, hyphenation, comment period, coming into force, enabling act, notice purpose, the earlier draft a regulation cites (page or issue only, across line breaks); a PDF that forbids copying yields no text |
+| `pipeline` | Insert, version and typed change detection; places named in the text stored and replaced when the text changes; Québec draft ↔ final links in either arrival order, without guessing; derived fields outside the content hash; calendar dates; first-time text retrieval recorded as 'retrieval', not as a change at the source; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
 | `geo-places` | Place extraction: federal and Québec datelines, seat-of-government datelines skipped, municipal designations (English and French), "Place, Province" pairs; no false matches on province lists, mailing addresses, signing lines, institutions, ridings, portfolios or agreements; linear time on long capitalized text; gazetteer and map-data integrity (13 provinces and territories, >1,000 Québec municipalities, 17 regions, coordinates inside Canada); projection and zoomed views |
 | `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change, no analysis for records without source text |
 | `search` | Accent-insensitive search ("quebec" and "québec" return the same results) |
@@ -45,6 +45,7 @@ The e2e steps cover:
 - save, track and keyword watchlist
 - French search and saved search
 - a Gazette officielle du Québec draft regulation: purpose and impact from the notice, comment period with the notice's wording, enabling act, stored text, link to the official PDF
+- a Québec final regulation linked to the draft it cites (issue date and page shown), and the draft linking back
 - accent-insensitive search for a Québec government release
 - the map: pins drawn, a place selected from the table with the passage that names it, through to the development and back, and the Quebec and southern Quebec views
 - regulatory page
@@ -59,8 +60,8 @@ The e2e steps cover:
 
 ## Complete and tested
 
-- **Official-source ingestion with real data.** The local database holds 833 developments:
-  606 federal and 227 Quebec.
+- **Official-source ingestion with real data.** The local database holds 874 developments:
+  606 federal and 268 Quebec.
 
   | Source | Records |
   |---|---|
@@ -69,7 +70,7 @@ The e2e steps cover:
   | Canada Gazette Part II | 96 |
   | Government of Canada news | 182 |
   | Assemblée nationale du Québec bills (current and previous session) | 95 |
-  | Gazette officielle du Québec, Partie 2 (last 6 issues, with text) | 124 |
+  | Gazette officielle du Québec, Partie 2 (last 6 issues in full, and draft regulations from the 20 issues before them; with text) | 165 |
   | Gouvernement du Québec press releases (feed's current window) | 8 |
 
   The client sends an honest User-Agent and throttles requests per host. It honours
@@ -88,7 +89,7 @@ The e2e steps cover:
   - Quebec is shaded as provincially monitored; other provinces are hatched and labelled as
     federal-only. Federal developments that name no place are counted beside the map
     ("apply across Canada"), not pinned.
-  - In the 833 records, 124 name at least one place (226 place mentions, 29 of them datelines). Every
+  - In the 874 records, 130 name at least one place (234 place mentions, 29 of them datelines). Every
     match was reviewed by hand while building the rules; the false matches found were fixed
     and are covered by tests. The rest are genuine mentions, though some are incidental (a
     conference venue, a company's head office).
@@ -103,8 +104,19 @@ The e2e steps cover:
   is not necessarily in force.
   - **Quebec:** draft regulations, regulations, orders in council and notices from the
     *Gazette officielle du Québec*, Partie 2. Each instrument's text is extracted from its
-    official PDF: all 124 records in the last 6 issues, 0 errors, also verified through the
-    cron route inside the production server.
+    official PDF: all 165 records, 0 errors, also verified through the cron route inside the
+    production server. The last 6 issues are read in full; the 20 before them (back to the
+    end of June) are read for draft regulations only, so that final regulations can be
+    linked to their drafts.
+    - **Draft → final links.** A final regulation's notice states where its draft appeared
+      ("le projet de règlement a été publié à la page 3812 de la Gazette officielle du
+      Québec du 30 juin 2026"). The draft is found by that issue and page, or, when only
+      the issue is cited, by an identical title in it; anything other than exactly one
+      candidate is not linked. Both detail pages link to each other. Of the 9 final
+      regulations, 2 cite a draft in their text and both are linked; the other 7 cite
+      none. One draft re-published for government approval
+      cites an earlier draft by issue only; no title matches, so it is shown as a citation,
+      not linked.
     - The PDFs are encrypted against modification only. Their permission flags allow
       copying and text extraction, and the connector checks that flag on every file; a PDF
       that forbids it is kept as an index-only record and the detail page says so.
@@ -123,7 +135,7 @@ The e2e steps cover:
   advisories are labeled as such.
 - **Explainable relevance ranking.** Each organization's score comes with point-by-point
   reasons. For a construction profile: 8 critical, 48 high, 114 medium and 663 low out of
-  833. Administrative instruments (appointments, delegations, designations) are capped at
+  833 (measured before the draft back-read added 41 older drafts). Administrative instruments (appointments, delegations, designations) are capped at
   Medium, and stay Low when they mention your subjects only in their full text.
 - **Detail pages.** The three panels are visibly separate:
   - **VERIFIED FACTS**
@@ -176,8 +188,10 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
 - **Long Quebec instruments.** Stored text stops at 40,000 characters, as for the Canada
   Gazette (2 of 124 instruments, both large tables). Dates are derived from the full text
   before it is cut, and the detail page says when text was cut.
-- **Quebec draft → final linking.** A regulation's notice names the issue in which its
-  draft appeared, but the two records are not linked.
+- **Draft → final linking for the Canada Gazette.** Only Quebec instruments are linked.
+  Canada Gazette Part II regulations are not yet linked to their Part I drafts.
+- **Quebec drafts older than about six months.** Not read, so a final regulation citing an
+  older draft shows the citation without a link.
 - **AI analysis of Quebec Gazette text.** The records now qualify for analysis, but, like
   all AI analysis, it has not been run against the live API.
 - **Quebec news history.** The RSS feed only carries the most recent releases; older
@@ -210,6 +224,11 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
   an iPhone 13 viewport). No formal accessibility audit has been done.
 
 ## Data-quality issues found and fixed during QA
+
+- **Calendar dates shown a day early.** `date` columns (a Gazette issue date, a comment
+  deadline) were read as UTC-midnight instants and shown in Eastern time, so "closes
+  December 21" appeared as December 20. They are now read as calendar days and shown as
+  such; a test covers it. Deadline chips, which use timestamps, were not affected.
 
 - **Place extraction was slow on one record.** A pattern with nested repetition took 58
   seconds on a long list of capitalized titles (catastrophic backtracking); all 833 records

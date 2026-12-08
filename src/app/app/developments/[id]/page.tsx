@@ -73,7 +73,7 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
   const ctx = await requireOrg();
   const data = await getDevelopment(ctx.user.userId, ctx.org.id, (await params).id);
   if (!data) notFound();
-  const { item, full, legislation: leg, regulatory: reg, events, references, changes, analysis, related, places } = data;
+  const { item, full, legislation: leg, regulatory: reg, events, references, changes, analysis, related, places, versions } = data;
   const ent = entitlements(ctx.org.plan);
   const aiConfigured = !!getProvider();
   const hasText = hasSourceText({ body_text: full.body_text, summary: item.summary });
@@ -135,16 +135,36 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
               ) : null}
               {reg ? (
                 <>
-                  <Fact label="Publication">{reg.publication as string}{reg.issue_date ? ` · ${fmtDate(reg.issue_date as Date)}` : ""}</Fact>
+                  <Fact label="Publication">{reg.publication as string}{reg.issue_date ? ` · ${fmtDate(reg.issue_date as string)}` : ""}</Fact>
                   <Fact label="Section">{reg.section as string}</Fact>
                   <Fact label="Enabling act">{reg.enabling_act as string}</Fact>
                   <Fact label="Registration">{reg.registration_number as string}</Fact>
                   <Fact label="Comment period">{reg.comment_period_days ? (
                     <>
-                      {`${reg.comment_period_days} days${reg.comment_deadline ? ` — closes ${fmtDate(reg.comment_deadline as Date)} (computed from the publication date)` : ""}`}
+                      {`${reg.comment_period_days} days${reg.comment_deadline ? ` — closes ${fmtDate(reg.comment_deadline as string)} (computed from the publication date)` : ""}`}
                       {reg.comment_basis ? <span className="mt-0.5 block text-xs text-muted">Notice wording: « {reg.comment_basis as string} »</span> : null}
                     </>
                   ) : null}</Fact>
+                  <Fact label="Earlier draft">{(() => {
+                    const linked = versions.filter((v) => v.relation === "earlier_draft");
+                    if (linked.length) return linked.map((v) => (
+                      <Link key={v.id} href={`/app/developments/${v.id}`} className="block text-signal-blue hover:underline">
+                        Published as a draft on {fmtDate(v.issue_date)}{v.gazette_page ? `, page ${v.gazette_page}` : ""}: {v.title}
+                      </Link>
+                    ));
+                    if (!reg.draft_issue_date) return null;
+                    return (
+                      <>
+                        Published as a draft in the issue of {fmtDate(reg.draft_issue_date as string)}{reg.draft_page ? `, page ${reg.draft_page}` : ""}, as this text states.
+                        <span className="mt-0.5 block text-xs text-muted">That draft could not be matched to a stored record.</span>
+                      </>
+                    );
+                  })()}</Fact>
+                  <Fact label="Later version">{versions.some((v) => v.relation === "later_version") ? versions.filter((v) => v.relation === "later_version").map((v) => (
+                    <Link key={v.id} href={`/app/developments/${v.id}`} className="block text-signal-blue hover:underline">
+                      {v.type === "regulation_final" ? "Made as a final regulation" : "Published again as a draft"} on {fmtDate(v.issue_date)}: {v.title}
+                    </Link>
+                  )) : null}</Fact>
                 </>
               ) : null}
               {!leg && !reg ? <Fact label="Published">{fmtDate(item.published_at)}</Fact> : null}
@@ -152,7 +172,7 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
                 reg?.effective_basis ? (
                   <>
                     {fmtDate(item.effective_at)}
-                    {reg.issue_date && new Date(item.effective_at) < new Date(reg.issue_date as Date) ? " — earlier than the publication date (retroactive, as the text states)" : ""}
+                    {reg.issue_date && new Date(item.effective_at) < new Date(reg.issue_date as string) ? " — earlier than the publication date (retroactive, as the text states)" : ""}
                     <span className="mt-0.5 block text-xs text-muted">{reg.effective_basis as string}</span>
                   </>
                 ) : `${fmtDate(item.effective_at)} (as stated in the source)`

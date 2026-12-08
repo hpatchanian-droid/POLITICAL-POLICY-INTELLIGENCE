@@ -42,6 +42,14 @@ export interface NormalizedRegulatory {
   commentBasis?: string | null;
   /** The official wording the effective date was read or computed from. */
   effectiveBasis?: string | null;
+  /**
+   * Derived fields (not part of the content hash: they come from the text and index already
+   * hashed). Page on which the instrument begins in its issue, and, for a final instrument,
+   * the issue (and page) in which its draft appeared, as its text states.
+   */
+  gazettePage?: number | null;
+  draftIssueDate?: string | null;
+  draftPage?: number | null;
 }
 
 /** The common shape every connector produces. */

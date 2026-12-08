@@ -5,6 +5,10 @@ const TZ = "America/Toronto";
 
 export function fmtDate(d: Date | string | null | undefined, opts: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" }): string {
   if (!d) return "—";
+  // A calendar day ("2026-12-02", from a `date` column) is shown as that day, in any time zone.
+  if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    return new Intl.DateTimeFormat("en-CA", { ...opts, timeZone: "UTC" }).format(new Date(`${d}T00:00:00Z`));
+  }
   const date = typeof d === "string" ? new Date(d) : d;
   if (isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, ...opts }).format(date);

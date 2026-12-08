@@ -175,7 +175,15 @@ export async function getDevelopment(userId: string, orgId: string, id: string) 
     const places = await tx<{ place_id: string; place_name: string; place_kind: string; province_code: string; mention: "dateline" | "named"; evidence: string }[]>`
       select place_id, place_name, place_kind, province_code, mention, evidence from public.development_places
       where development_id = ${id} order by mention = 'dateline' desc, place_name`;
-    return { item, full, legislation, regulatory, events, references, changes, analysis, related, places };
+    // Draft ↔ final links (Gazette officielle du Québec), see src/lib/ingestion/links.ts.
+    const versions = await tx<{ id: string; relation: "earlier_draft" | "later_version"; title: string; type: string; issue_date: string | null; gazette_page: number | null }[]>`
+      select d.id, rel.relation, d.title, d.type, r.issue_date, r.gazette_page
+      from public.development_relations rel
+      join public.developments d on d.id = rel.related_id
+      left join public.regulatory_items r on r.development_id = d.id
+      where rel.development_id = ${id} and rel.relation in ('earlier_draft', 'later_version') and not d.is_demo
+      order by r.issue_date`;
+    return { item, full, legislation, regulatory, events, references, changes, analysis, related, places, versions };
   });
 }
 
