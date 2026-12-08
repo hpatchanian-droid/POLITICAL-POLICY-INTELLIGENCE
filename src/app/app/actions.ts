@@ -224,3 +224,67 @@ export async function switchOrganizationAction(orgId: string) {
   await withUser(ctx.user.userId, (tx) => tx`update public.profiles set active_organization_id = ${orgId} where id = ${ctx.user.userId}`);
   redirect("/app");
 }
+
+export async function startCheckoutAction(plan: "starter" | "professional" | "enterprise"): Promise<Result> {
+  const ctx = await requireOrg();
+  if (ctx.role !== "owner" && ctx.role !== "admin") return { error: "Only owners and admins can manage billing." };
+  const { stripe, priceFor } = await import("@/lib/billing");
+  const s = stripe();
+  const price = priceFor(plan);
+  if (!s || !price) return { error: "Online billing is not configured on this deployment. Contact sales to change plans." };
+  const [org] = await adminDb()`select stripe_customer_id from public.organizations where id = ${ctx.org.id}`;
+  const base = process.env.APP_URL ?? "http://localhost:3000";
+  const session = await s.checkout.sessions.create({
+    mode: "subscription",
+    line_items: [{ price, quantity: 1 }],
+    client_reference_id: ctx.org.id,
+    ...(org?.stripe_customer_id ? { customer: org.stripe_customer_id as string } : { customer_email: ctx.user.email }),
+    subscription_data: { metadata: { organization_id: ctx.org.id } },
+    success_url: `${base}/app/settings?billing=success#billing`,
+    cancel_url: `${base}/app/settings#billing`,
+  });
+  await audit(ctx.org.id, ctx.user.userId, "billing.checkout_started", { type: "organization", id: ctx.org.id }, { plan });
+  if (!session.url) return { error: "Stripe did not return a checkout URL." };
+  redirect(session.url);
+}
+
+export async function openBillingPortalAction(): Promise<Result> {
+  const ctx = await requireOrg();
+  if (ctx.role !== "owner" && ctx.role !== "admin") return { error: "Only owners and admins can manage billing." };
+  const { stripe } = await import("@/lib/billing");
+  const s = stripe();
+  const [org] = await adminDb()`select stripe_customer_id from public.organizations where id = ${ctx.org.id}`;
+  if (!s || !org?.stripe_customer_id) return { error: "No billing account exists for this organization yet." };
+  const portal = await s.billingPortal.sessions.create({ customer: org.stripe_customer_id as string, return_url: `${process.env.APP_URL ?? "http://localhost:3000"}/app/settings#billing` });
+  redirect(portal.url);
+}
+
+export async function createReportAction(_: Result, form: FormData): Promise<Result> {
+  const ctx = await requireOrg();
+  if (!entitlements(ctx.org.plan).reports) return { error: "Reports are not included in your plan." };
+  if (!hasRole(ctx, "analyst")) return { error: "Viewers cannot create reports." };
+  const { ReportParams, buildReport } = await import("@/lib/reports");
+  const parsed = ReportParams.safeParse({
+    title: form.get("title"), from: form.get("from"), to: form.get("to"), minPriority: form.get("minPriority"),
+    jurisdictions: form.getAll("jurisdictions"), scope: form.get("scope"), includeAnalysis: form.get("includeAnalysis") === "on",
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  if (parsed.data.from > parsed.data.to) return { error: "The start date must be before the end date." };
+  if (!(await rateLimit(`report:${ctx.org.id}`, 30, 3600)).ok) return { error: "Report limit reached. Try again later." };
+  const id = await withUser(ctx.user.userId, async (tx) => {
+    const content = await buildReport(tx, ctx.org.id, ctx.org.name, parsed.data);
+    const [row] = await tx`insert into public.reports (organization_id, created_by, title, params, content)
+      values (${ctx.org.id}, ${ctx.user.userId}, ${parsed.data.title}, ${tx.json(parsed.data)}, ${tx.json(content as never)}) returning id`;
+    return row.id as string;
+  });
+  await audit(ctx.org.id, ctx.user.userId, "report.created", { type: "report", id });
+  redirect(`/app/reports/${id}`);
+}
+
+export async function deleteReportAction(id: string) {
+  const ctx = await requireOrg();
+  if (!uuid.safeParse(id).success) return;
+  await withUser(ctx.user.userId, (tx) => tx`delete from public.reports where id = ${id} and organization_id = ${ctx.org.id}`);
+  await audit(ctx.org.id, ctx.user.userId, "report.deleted", { type: "report", id });
+  redirect("/app/reports");
+}

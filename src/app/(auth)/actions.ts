@@ -29,7 +29,7 @@ async function setLocalCookie(userId: string, email: string) {
 
 function safeNext(next: FormDataEntryValue | null): string {
   const n = typeof next === "string" ? next : "";
-  return n.startsWith("/") && !n.startsWith("//") ? n : "/app";
+  return n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") && n.length < 300 ? n : "/app";
 }
 
 export async function signUpAction(_: FormState, form: FormData): Promise<FormState> {
@@ -37,22 +37,23 @@ export async function signUpAction(_: FormState, form: FormData): Promise<FormSt
     .safeParse({ fullName: form.get("fullName"), email: form.get("email"), password: form.get("password") });
   const fields = { fullName: String(form.get("fullName") ?? ""), email: String(form.get("email") ?? "") };
   if (!parsed.success) return { error: parsed.error.issues[0].message, fields };
+  const next = form.get("next") ? safeNext(form.get("next")) : "/onboarding";
   if (!(await rateLimit(await clientKey("signup"), 10, 3600)).ok) return { error: "Too many attempts. Try again later.", fields };
 
   if (authProvider() === "supabase") {
     const supabase = await supabaseServer();
     const { data, error } = await supabase.auth.signUp({
       email: parsed.data.email, password: parsed.data.password,
-      options: { data: { full_name: parsed.data.fullName }, emailRedirectTo: `${process.env.APP_URL}/auth/callback?next=/onboarding` },
+      options: { data: { full_name: parsed.data.fullName }, emailRedirectTo: `${process.env.APP_URL}/auth/callback?next=${encodeURIComponent(next)}` },
     });
     if (error) return { error: error.message, fields };
     if (!data.session) return { message: "Check your email to confirm your account, then sign in." };
-    redirect("/onboarding");
+    redirect(next);
   }
   const res = await localSignUp(parsed.data.email, parsed.data.password, parsed.data.fullName);
   if ("error" in res) return { error: res.error, fields };
   await setLocalCookie(res.userId, res.email);
-  redirect("/onboarding");
+  redirect(next);
 }
 
 export async function signInAction(_: FormState, form: FormData): Promise<FormState> {

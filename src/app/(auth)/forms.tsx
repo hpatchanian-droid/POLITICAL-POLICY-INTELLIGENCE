@@ -29,16 +29,17 @@ export function LoginForm({ next, reset }: { next?: string; reset?: boolean }) {
   );
 }
 
-export function RegisterForm() {
+export function RegisterForm({ next, email }: { next?: string; email?: string }) {
   const [state, action, pending] = useActionState(signUpAction, undefined);
   return (
     <form action={action} className="space-y-4">
       <Status state={state} />
+      {next ? <input type="hidden" name="next" value={next} /> : null}
       <Field label="Full name" htmlFor="fullName"><Input id="fullName" name="fullName" autoComplete="name" required defaultValue={state?.fields?.fullName} /></Field>
-      <Field label="Work email" htmlFor="email"><Input id="email" name="email" type="email" autoComplete="email" required defaultValue={state?.fields?.email} /></Field>
+      <Field label="Work email" htmlFor="email"><Input id="email" name="email" type="email" autoComplete="email" required defaultValue={state?.fields?.email ?? email} /></Field>
       <Field label="Password" htmlFor="password" hint="At least 10 characters."><Input id="password" name="password" type="password" autoComplete="new-password" minLength={10} required /></Field>
       <Button type="submit" variant="primary" className="w-full" disabled={pending}>{pending ? "Creating account…" : "Create account"}</Button>
-      <p className="text-center text-xs text-muted">Already have an account? <Link href="/login" className="text-fg-2 hover:text-fg">Sign in</Link></p>
+      <p className="text-center text-xs text-muted"> Already have an account? <Link href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"} className="text-fg-2 hover:text-fg">Sign in</Link></p>
     </form>
   );
 }

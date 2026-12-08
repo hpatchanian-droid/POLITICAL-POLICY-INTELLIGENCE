@@ -19,6 +19,7 @@ export interface FeedFilters {
   sort?: "relevance" | "recent";
   status?: string;
   onlyRelevant?: boolean;
+  ids?: string[];
 }
 
 export interface FeedItem {
@@ -54,6 +55,7 @@ const ACTIVITY = "coalesce(d.source_updated_at, d.published_at, d.first_seen_at)
 
 function filtersSql(tx: Tx, f: FeedFilters) {
   const parts = [tx`not d.is_demo`];
+  if (f.ids) parts.push(tx`d.id = any(${f.ids})`);
   if (f.q?.trim()) {
     const q = f.q.trim().slice(0, 200);
     parts.push(tx`(d.search @@ websearch_to_tsquery('simple', ${q}) or d.title ilike ${"%" + q.replace(/[%_]/g, "") + "%"})`);
@@ -142,7 +144,8 @@ export async function getDashboard(userId: string, orgId: string) {
     const [{ open_deadlines }] = await tx`select count(*)::int as open_deadlines from public.developments d
       join public.relevance_scores r on r.development_id = d.id and r.organization_id = ${orgId}
       where d.deadline_at > now() and r.priority <> 'low'`;
-    return { important, latest, legislative, legislativeActivity, regulatory, deadlines, effective, tracked, saved, counts, openDeadlines: open_deadlines as number };
+    const [{ tracked_count }] = await tx`select count(*)::int as tracked_count from public.tracked_items where organization_id = ${orgId}`;
+    return { important, latest, legislative, legislativeActivity, regulatory, deadlines, effective, tracked, saved, counts, openDeadlines: open_deadlines as number, trackedCount: tracked_count as number };
   });
 }
 
@@ -200,4 +203,25 @@ export async function getUnreadCount(userId: string, orgId: string): Promise<num
     const [r] = await tx`select count(*)::int as n from public.notifications where user_id = ${userId} and organization_id = ${orgId} and read_at is null`;
     return r.n as number;
   });
+}
+
+export interface SourceHealth {
+  id: string; name: string; jurisdiction_code: string; publisher: string; kind: string; homepage_url: string;
+  description: string | null; refresh_minutes: number; enabled: boolean; connection_status: string;
+  last_run_at: Date | null; last_success_at: Date | null; last_error: string | null; consecutive_failures: number; record_count: number;
+}
+
+export async function getSources(userId: string): Promise<SourceHealth[]> {
+  return withUser(userId, (tx) => tx<SourceHealth[]>`
+    select s.id, s.name, s.jurisdiction_code, s.publisher, s.kind, s.homepage_url, s.description, s.refresh_minutes, s.enabled,
+           s.connection_status, s.last_run_at, s.last_success_at, s.last_error, s.consecutive_failures,
+           (select count(*)::int from public.developments d where d.source_id = s.id) as record_count
+    from public.sources s order by s.jurisdiction_code, (s.connection_status = 'planned'), s.name`);
+}
+
+export async function getRecentRuns(userId: string, limit = 30) {
+  return withUser(userId, (tx) => tx`
+    select r.id, r.source_id, r.trigger, r.started_at, r.finished_at, r.status, r.fetched, r.created, r.updated, r.unchanged,
+           r.error_count, r.errors, r.duration_ms
+    from public.ingestion_runs r order by r.started_at desc limit ${limit}`);
 }
