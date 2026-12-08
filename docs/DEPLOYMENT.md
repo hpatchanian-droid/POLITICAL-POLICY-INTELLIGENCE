@@ -23,6 +23,8 @@ failing or faking output.
    `ALLOW_LOCAL_SHIM=false` makes the script stop, rather than install the
    development-only auth shim, if it cannot see Supabase's `auth` schema. Alternatively, use
    `supabase db push` with the Supabase CLI. Both read `supabase/migrations/`.
+   The migrations install the `unaccent` extension in the `extensions` schema (available on
+   Supabase) for accent-insensitive search.
 3. Configure Auth (Authentication → URL Configuration):
    - **Site URL:** your `APP_URL`, for example `https://intel.example.ca`.
    - **Redirect URLs:** add `https://intel.example.ca/auth/callback`.

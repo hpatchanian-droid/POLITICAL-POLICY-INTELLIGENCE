@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeRelevance, computeSignificance, priorityFor, type RelevanceDevelopment } from "@/lib/scoring";
+import { computeRelevance, computeSignificance, priorityFor, type RelevanceDevelopment, isAdministrativeInstrument } from "@/lib/scoring";
 
 const now = new Date("2026-12-08T12:00:00Z");
 const profile = { industries: ["construction"], jurisdictions: ["CA", "CA-QC"], topics: ["housing", "infrastructure"], keywords: ["prompt payment"] };
@@ -73,5 +73,32 @@ describe("computeSignificance", () => {
 describe("priorityFor", () => {
   it("uses documented thresholds", () => {
     expect([priorityFor(80), priorityFor(60), priorityFor(40), priorityFor(10)]).toEqual(["critical", "high", "medium", "low"]);
+  });
+});
+
+describe("administrative instruments", () => {
+  it("get low significance and are recognized by section or title", () => {
+    const admin = computeSignificance({ type: "order", title: "Composition et mandat de la délégation officielle du Québec à la rencontre des ministres responsables du logement", section: "Décrets administratifs", topicsCount: 1 });
+    const normal = computeSignificance({ type: "order", title: "Décret concernant les normes de construction des ponts", section: "Règlements et autres actes", topicsCount: 1 });
+    expect(admin.score).toBeLessThan(20);
+    expect(normal.score).toBeGreaterThanOrEqual(35);
+    expect(isAdministrativeInstrument({ title: "Ministre responsable de l'Habitation" })).toBe(true);
+    expect(isAdministrativeInstrument({ title: "Nomination de monsieur X comme sous-ministre" })).toBe(true);
+    expect(isAdministrativeInstrument({ title: "Règlement sur la qualité de l'atmosphère" })).toBe(false);
+  });
+
+  it("describe final regulations without naming a single jurisdiction's gazette", () => {
+    const r = computeSignificance({ type: "regulation_final", title: "Règlement", topicsCount: 0 });
+    expect(r.reasons[0].label).not.toMatch(/Canada Gazette/);
+  });
+});
+
+describe("high gate", () => {
+  it("caps strongly matching but administrative items at medium", () => {
+    const r = computeRelevance(dev({ type: "order", significance: 12, lastChangedAt: now, title: "Composition et mandat de la délégation officielle (logement, construction)" }), profile, now);
+    expect(r.priority).toBe("medium");
+    expect(r.reasons.some((x) => x.factor === "gate" && /capped at Medium/.test(x.label))).toBe(true);
+    const normal = computeRelevance(dev({ type: "order", significance: 35, lastChangedAt: now, title: "Composition et mandat de la délégation officielle (logement, construction)" }), profile, now);
+    expect(normal.score).toBeGreaterThan(r.score);
   });
 });

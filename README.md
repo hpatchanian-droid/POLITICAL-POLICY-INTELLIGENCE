@@ -47,6 +47,10 @@ project.
    npm run db:local
    ```
 
+   The databases must be UTF8. Clusters created by older versions of this script were
+   SQL_ASCII; the script warns about them. To convert one, dump it with
+   `pg_dump --encoding=UTF8 -Fc`, drop and re-run `npm run db:local`, then `pg_restore`.
+
 4. Apply migrations. On plain Postgres a small development-only shim provides the Supabase
    `auth` schema and roles.
 

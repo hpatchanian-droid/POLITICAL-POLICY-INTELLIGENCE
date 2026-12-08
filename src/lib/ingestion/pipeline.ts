@@ -90,7 +90,7 @@ export async function upsertRecord(tx: Tx, sourceId: string, input: NormalizedRe
   const cls = classify({ title: r.title, titleAlt: r.titleAlt, summary: r.summary, body: r.bodyText, institution: r.institutionName });
   const sig = computeSignificance({
     type: r.type, status: r.status, isGovernmentBill: r.legislation?.isGovernmentBill,
-    title: r.title, summary: r.summary, topicsCount: cls.topics.length,
+    title: r.title, summary: r.summary, topicsCount: cls.topics.length, section: r.regulatory?.section ?? null,
   });
   const classification = { matches: cls.matches, industryReasons: cls.industryReasons };
 

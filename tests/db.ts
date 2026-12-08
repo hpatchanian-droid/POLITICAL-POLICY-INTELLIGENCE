@@ -5,6 +5,8 @@ import { adminDb, withUser } from "@/lib/db";
 export async function assertTestDatabase() {
   const [{ db }] = await adminDb()`select current_database() as db`;
   if (!String(db).includes("test")) throw new Error(`Refusing to run integration tests against database "${db}"`);
+  const [{ enc }] = await adminDb()`select pg_encoding_to_char(encoding) as enc from pg_database where datname = current_database()`;
+  if (enc !== "UTF8") throw new Error(`Test database "${db}" uses ${enc}; recreate it as UTF8 to match Supabase (see README)`);
 }
 
 export async function createUser(label: string): Promise<{ id: string; email: string }> {

@@ -101,6 +101,8 @@ Hardening in migration 4:
   | `ca-gazette-p2` | Canada Gazette Part II | Registered regulations (SOR/SI) |
   | `ca-news` | Government of Canada news API | |
   | `qc-assnat-bills` | Assemblée nationale du Québec bills | Stages, authors, current and previous sessions |
+  | `qc-news` | Gouvernement du Québec press-release RSS | Excludes party statements; media advisories labeled |
+  | `qc-gazette-officielle` | Gazette officielle du Québec, Partie 2 | Index of the last `QC_GAZETTE_ISSUES` issues (default 6); links to each instrument's PDF; text not extracted |
 
 - **Pipeline (`pipeline.ts`):**
   1. Normalizes each record and computes a content hash.
@@ -130,6 +132,9 @@ Hardening in migration 4:
   human-readable reason, which the detail page shows under "Why this is relevant".
   - **Industry match:** strong when it comes from subject terms; weak when it comes only from
     full text or the issuing institution.
+    French ministerial portfolio titles ("ministre responsable de l'Habitation") and
+    ministerial offices as publishers are stripped before matching, so a signature is not
+    evidence of a subject.
   - **Topic and keyword matches:** title and summary hits outweigh body hits. Overlapping
     subject signals are capped at 50, with an explicit "overlap" reason.
   - **Jurisdiction:** matched against the profile.
@@ -139,6 +144,8 @@ Hardening in migration 4:
   - **Penalties:** dead bills are penalized.
   - **Caps:** without a subject match, the score is capped at 25. "Critical" (75 or more)
     additionally requires significance of at least 45.
+    "High" (55 or more) requires significance of at least 20, so administrative instruments
+    (appointments, delegations, designations, administrative decrees) are capped at 44.
   - **Priority bands:** critical 75+, high 55+, medium 35+, otherwise low.
 - **`relevance.ts`** recomputes scores for changed developments, and for every development
   when an organization's profile changes.
@@ -153,6 +160,8 @@ Hardening in migration 4:
   - With no key, the product says analysis is not configured; it does not fake output.
 - **Grounding (`engine.ts`):**
   - The prompt contains only the development's own official text and structured metadata.
+  - Records without stored source text (the Gazette officielle du Québec index) are not
+    analyzed: `hasSourceText` returns false and no job is queued.
   - Each source has an ID (S1, S2…).
   - The output must cite a source ID plus a verbatim quote for each claim.
 - **Prompt-injection safeguards (`prompt.ts`):**
@@ -249,3 +258,11 @@ org-scoped through RLS, and other organizations get a 404.
 - **Data from sources:**
   - Ingested text is treated as untrusted. It is rendered as text, never as HTML.
   - It is also treated as untrusted in AI prompts.
+
+## Search
+
+`developments.search` is a generated `tsvector` (simple configuration) over title,
+summary, body and identifiers, wrapped in `public.immutable_unaccent`, which calls the
+`unaccent` extension installed in the `extensions` schema. Queries go through the same
+function, so accents are ignored on both sides. A title `ilike` fallback catches partial
+words.

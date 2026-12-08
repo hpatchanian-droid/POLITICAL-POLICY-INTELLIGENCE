@@ -17,6 +17,18 @@ export interface SignificanceInput {
   title: string;
   summary?: string | null;
   topicsCount: number;
+  /** Gazette section the record was published under, when known. */
+  section?: string | null;
+}
+
+/**
+ * Machinery-of-government instruments: appointments, delegations, designation of the
+ * minister responsible for a portfolio, routine disaster-assistance implementations.
+ * They are official and verified, but rarely change obligations for a business.
+ */
+export function isAdministrativeInstrument(d: { title: string; section?: string | null }): boolean {
+  if (d.section && /d[ée]crets administratifs/i.test(d.section)) return true;
+  return /^(nomination|composition et mandat|d[ée]signation|ministre (d[ée]l[ée]gu[ée]e? )?responsable|mise en (œ|oe)uvre du programme g[ée]n[ée]ral d'assistance financi[èe]re lors de sinistres)\b/i.test(d.title.trim());
 }
 
 export function computeSignificance(d: SignificanceInput): { score: number; reasons: Reason[] } {
@@ -28,10 +40,13 @@ export function computeSignificance(d: SignificanceInput): { score: number; reas
       if (d.isGovernmentBill) add("type", "Government bill — introduced by the government, which normally controls the legislative agenda", 45);
       else add("type", "Private member's or Senate public bill — historically far fewer of these become law", 20);
       break;
-    case "regulation_final": add("type", "Final regulation registered in the Canada Gazette, Part II — legally binding", 50); break;
+    case "regulation_final": add("type", "Final regulation published in an official gazette — legally binding once in force", 50); break;
     case "regulation_proposed": add("type", "Proposed regulation — published for comment; not yet in force", 45); break;
     case "consultation": add("type", "Official consultation — opportunity to make representations", 40); break;
-    case "order": add("type", "Order, decision or ruling by a government body", 35); break;
+    case "order":
+      if (isAdministrativeInstrument(d)) add("type", "Administrative order (appointment, delegation or designation) — rarely changes business obligations", 12);
+      else add("type", "Order, decision or ruling by a government body", 35);
+      break;
     case "notice": add("type", "Official notice published by a government institution", 22); break;
     case "announcement": add("type", "Government announcement — statements of intent are not enacted policy or allocated funding", 22); break;
     default: add("type", "Other official publication", 15);
@@ -86,11 +101,15 @@ export interface RelevanceDevelopment {
 
 export const CRITICAL_THRESHOLD = 75;
 export const CRITICAL_MIN_SIGNIFICANCE = 45;
+export const HIGH_THRESHOLD = 55;
+export const HIGH_MIN_SIGNIFICANCE = 20;
+/** Score ceiling for items below HIGH_MIN_SIGNIFICANCE: within Medium, under substantive items. */
+const LOW_WEIGHT_CAP = 44;
 const SUBJECT_CAP = 50;
 
 export function priorityFor(score: number): Priority {
   if (score >= CRITICAL_THRESHOLD) return "critical";
-  if (score >= 55) return "high";
+  if (score >= HIGH_THRESHOLD) return "high";
   if (score >= 35) return "medium";
   return "low";
 }
@@ -160,6 +179,12 @@ export function computeRelevance(
   const pre = reasons.reduce((s, r) => s + r.points, 0);
   if (pre >= CRITICAL_THRESHOLD && d.significance < CRITICAL_MIN_SIGNIFICANCE) {
     add("gate", "Announcements and notices without legal force are capped at High", CRITICAL_THRESHOLD - 1 - pre);
+  }
+  // "High" needs at least some legal or policy weight: purely administrative items stop at Medium.
+  // They are also kept below substantive Medium items so they never crowd them out.
+  const pre2 = reasons.reduce((s, r) => s + r.points, 0);
+  if (pre2 > LOW_WEIGHT_CAP && d.significance < HIGH_MIN_SIGNIFICANCE) {
+    add("gate", "Administrative items (appointments, delegations, designations) are capped at Medium", LOW_WEIGHT_CAP - pre2);
   }
 
   let score = reasons.reduce((s, r) => s + r.points, 0);

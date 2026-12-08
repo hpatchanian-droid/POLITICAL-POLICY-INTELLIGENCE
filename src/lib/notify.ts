@@ -153,7 +153,8 @@ export async function savedSearchAlerts(): Promise<number> {
   for (const s of searches) {
     const q = s.query;
     const conds = [sql`d.first_seen_at > ${s.last_checked_at}`, sql`not d.is_demo`];
-    if (q.q) conds.push(sql`(d.search @@ websearch_to_tsquery('simple', ${q.q}) or d.title ilike ${"%" + q.q.replace(/[%_]/g, "") + "%"})`);
+    if (q.q) conds.push(sql`(d.search @@ websearch_to_tsquery('simple', public.immutable_unaccent(${q.q}))
+      or public.immutable_unaccent(d.title) ilike public.immutable_unaccent(${"%" + q.q.replace(/[%_\\]/g, "") + "%"}))`);
     if (q.jurisdiction) conds.push(sql`d.jurisdiction_code = ${q.jurisdiction}`);
     if (q.industry) conds.push(sql`${q.industry} = any(d.industries)`);
     if (q.topic) conds.push(sql`${q.topic} = any(d.topics)`);

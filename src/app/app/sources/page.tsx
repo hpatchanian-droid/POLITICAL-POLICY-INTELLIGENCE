@@ -25,8 +25,11 @@ export default async function SourcesPage() {
       />
       <div className="mb-4">
         <Notice tone="blue" title="Current coverage">
-          Federal: LEGISinfo (bills), Canada Gazette Parts I and II, Government of Canada news. Quebec: National Assembly bills.
-          Planned and not yet connected: Gazette officielle du Québec, Quebec government news, municipal sources. Northline does not claim coverage of planned sources.
+          Connected: {sources.filter((s) => s.connection_status !== "planned").map((s) => s.name).join(" · ") || "none yet"}.
+          {sources.some((s) => s.connection_status === "planned") ? (
+            <> Planned and not connected: {sources.filter((s) => s.connection_status === "planned").map((s) => s.name).join(" · ")}. Northline does not claim coverage of planned sources.</>
+          ) : null}
+          {" "}Gazette officielle du Québec entries come from the official issue index (title, section, issue); the instrument text is in the linked PDF.
         </Notice>
       </div>
       <Panel className="mb-6 overflow-x-auto">

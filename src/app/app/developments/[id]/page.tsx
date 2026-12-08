@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, HelpCircle, ShieldCheck, Spa
 import { hasRole, requireOrg } from "@/lib/auth/session";
 import { getDevelopment } from "@/lib/queries";
 import { getProvider } from "@/lib/ai/provider";
+import { hasSourceText } from "@/lib/ai/engine";
 import { entitlements } from "@/lib/plans";
 import type { Analysis } from "@/lib/ai/schema";
 import type { VerifiedCitation } from "@/lib/ai/verify";
@@ -75,6 +76,7 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
   const { item, full, legislation: leg, regulatory: reg, events, references, changes, analysis, related } = data;
   const ent = entitlements(ctx.org.plan);
   const aiConfigured = !!getProvider();
+  const hasText = hasSourceText({ body_text: full.body_text, summary: item.summary });
   const a = analysis?.status === "completed" ? (analysis.output as StoredAnalysis) : null;
   const analysisStale = analysis && analysis.source_content_hash !== full.content_hash;
   const classification = full.classification as { matches?: TopicMatch[]; industryReasons?: Record<string, string[]> } | null;
@@ -156,6 +158,14 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
                 <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap px-3 pb-3 font-sans text-xs leading-relaxed text-fg-2">{full.body_text as string}</pre>
               </details>
             ) : null}
+            {!hasText ? (
+              <div className="mt-4">
+                <Notice tone="blue" title="The text of this instrument is not stored here">
+                  Only the official index entry is recorded (title, publication, section and date). Read the full text in the{" "}
+                  <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="text-signal-blue hover:underline">official document</a>.
+                </Notice>
+              </div>
+            ) : null}
           </div>
         </Panel>
 
@@ -173,6 +183,10 @@ export default async function DevelopmentPage({ params }: { params: Promise<{ id
                   {analysis.error as string}
                   {aiConfigured && ent.aiAnalysis ? <div className="mt-2"><AnalysisButton developmentId={item.id} label="Try again" /></div> : null}
                 </Notice>
+              ) : !hasText ? (
+                <EmptyState title="No AI analysis for index-only records">
+                  An analysis must be grounded in the official text, and only the index entry of this item is stored. Read the official document for its content.
+                </EmptyState>
               ) : !ent.aiAnalysis ? (
                 <EmptyState title="AI analysis is not included in your plan">The verified facts above come straight from the official source.</EmptyState>
               ) : !aiConfigured ? (

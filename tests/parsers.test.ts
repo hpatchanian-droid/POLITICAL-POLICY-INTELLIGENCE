@@ -3,6 +3,8 @@ import { decodeBody } from "@/lib/ingestion/http";
 import { comingIntoForceDate, extractAnchoredSection, extractCommentPeriod, parsePart1Index, parsePart2Index } from "@/lib/ingestion/connectors/gazette";
 import { detectCurrentSession, normalizeQcBill, parseQcBillDetail, parseQcBillList } from "@/lib/ingestion/connectors/assnat";
 import { normalizeBill } from "@/lib/ingestion/connectors/legisinfo";
+import { parseQcNewsRss } from "@/lib/ingestion/connectors/qc-news";
+import { parseQcGazetteIssue, parseQcGazetteList, qcGazetteType } from "@/lib/ingestion/connectors/qc-gazette";
 import { fixture, fixtureBytes } from "./helpers";
 
 // Fixtures are real pages saved from the official sites on 2026-12-08.
@@ -111,5 +113,64 @@ describe("LEGISinfo", () => {
 
   it("never reports a bill as in force from LEGISinfo status alone", () => {
     for (const b of list) expect(normalizeBill(b as never, null).status).not.toBe("in_force");
+  });
+});
+
+describe("Gouvernement du Québec press releases (RSS)", () => {
+  const { items, excluded } = parseQcNewsRss(fixture("qc-news-rss.xml"));
+
+  it("keeps government releases with publisher, date and full text", () => {
+    expect(items).toHaveLength(8);
+    const amp = items.find((i) => i.publisher === "Autorité des marchés publics");
+    expect(amp).toBeDefined();
+    expect(amp!.link).toMatch(/^https:\/\/www\.quebec\.ca\/nouvelles\/actualites\/details\//);
+    expect(amp!.publishedAt?.toISOString().slice(0, 10)).toBe("2026-12-08");
+    expect(amp!.text).toContain("Autorité des marchés publics");
+    expect(amp!.text.length).toBeGreaterThan(1000);
+    expect(amp!.text).not.toMatch(/<[a-z]/i); // markup stripped
+  });
+
+  it("excludes parliamentary party statements instead of presenting them as government news", () => {
+    expect(excluded.map((e) => e.publisher)).toEqual([
+      "Aile parlementaire du Parti libéral du Québec",
+      "Aile parlementaire de Québec solidaire",
+    ]);
+    expect(items.some((i) => /aile parlementaire/i.test(i.publisher ?? ""))).toBe(false);
+  });
+
+  it("flags media advisories and strips the wire-service repost marker", () => {
+    expect(items.find((i) => /Agenda public du premier ministre/.test(i.title))?.isMediaAdvisory).toBe(true);
+    const repost = items.find((i) => i.isRepost);
+    expect(repost?.title.startsWith("Projet de réaménagement du terminal")).toBe(true);
+  });
+});
+
+describe("Gazette officielle du Québec, Partie 2", () => {
+  it("lists issues newest first with dates, numbers and the whole-issue PDF", () => {
+    const issues = parseQcGazetteList(fixture("qc-gazette-list.html"));
+    expect(issues.length).toBeGreaterThan(40);
+    expect(issues[0]).toMatchObject({ number: "48", date: "2026-12-02" });
+    expect(issues[0].detailUrl).toMatch(/^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/gazette-officielle\/partie-2-lois-et-reglements\/\?.*gazetteId%5D=2648/);
+    expect(issues[0].pdfUrl).toBe("https://www.publicationsduquebec.gouv.qc.ca/fileadmin/gazette/pdf_encrypte/gaz_entiere/2648-F.pdf");
+    expect(issues.some((i) => i.number === "45A")).toBe(true); // special issues are kept
+  });
+
+  it("parses an issue's instruments by section with page and official PDF", () => {
+    const { label, entries } = parseQcGazetteIssue(fixture("qc-gazette-issue.html"));
+    expect(label).toBe("no 48 du 02-12-2026");
+    expect(entries).toHaveLength(12);
+    const erratum = entries.find((e) => e.section === "Erratum");
+    expect(erratum?.title).toMatch(/Code de sécurité pour les travaux de construction/);
+    expect(erratum?.page).toBe(6274);
+    expect(entries.every((e) => /^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/fileadmin\/gazette\/.+\.pdf$/.test(e.pdfUrl))).toBe(true);
+  });
+
+  it("maps sections to development types without overstating legal effect", () => {
+    expect(qcGazetteType("Projets de règlement").type).toBe("regulation_proposed");
+    expect(qcGazetteType("Règlements et autres actes").type).toBe("regulation_final");
+    expect(qcGazetteType("Décrets administratifs").type).toBe("order");
+    expect(qcGazetteType("Arrêtés ministériels").type).toBe("order");
+    expect(qcGazetteType("Avis").type).toBe("notice");
+    expect(qcGazetteType("Rubrique inconnue").type).toBe("notice");
   });
 });

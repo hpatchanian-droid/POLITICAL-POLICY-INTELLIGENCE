@@ -77,7 +77,11 @@ try {
   await step("landing page renders honest coverage", async () => {
     await page.goto(BASE);
     await expectText(page, "Coverage — stated plainly");
-    await expectText(page, "planned");
+    // Coverage comes from the sources table: connected sources have no "planned" note.
+    const items = await page.locator("#coverage li").allInnerTexts();
+    const line = (name) => items.find((t) => t.includes(name)) ?? "";
+    if (!line("Gazette officielle du Québec") || /planned/.test(line("Gazette officielle du Québec"))) throw new Error("Quebec Gazette not shown as connected");
+    if (!/planned/.test(line("Montréal"))) throw new Error("municipal source not marked planned");
     await shot(page, "01-landing");
   });
 
@@ -146,6 +150,21 @@ try {
     await page.getByRole("button", { name: "Save search" }).click();
     await expectText(page, "Search saved");
     await shot(page, "06-search");
+  });
+
+  await step("Quebec Gazette index-only record: no stored text, no AI analysis", async () => {
+    await page.goto(`${BASE}/app/regulatory?jurisdiction=CA-QC`);
+    await page.locator('a[href^="/app/developments/"]').first().click();
+    await page.waitForURL("**/app/developments/*");
+    await expectText(page, "The text of this instrument is not stored here");
+    await expectText(page, "No AI analysis for index-only records");
+    const official = await page.locator("a", { hasText: "official document" }).first().getAttribute("href");
+    if (!/^https:\/\/www\.publicationsduquebec\.gouv\.qc\.ca\/.+\.pdf$/.test(official ?? "")) throw new Error(`unexpected official link ${official}`);
+  });
+
+  await step("Quebec government news is searchable (accent-insensitive)", async () => {
+    await page.goto(`${BASE}/app/search?q=${encodeURIComponent("autorite des marches publics")}`);
+    await expectText(page, "AMP");
   });
 
   await step("regulatory page shows not-in-force notice", async () => {

@@ -23,19 +23,40 @@ async function coverageStats() {
   }
 }
 
-const SOURCES = [
-  { name: "LEGISinfo — Parliament of Canada", detail: "Every federal bill, its stage, votes and Royal Assent", live: true },
-  { name: "Canada Gazette, Part I", detail: "Proposed regulations, consultations and comment deadlines", live: true },
-  { name: "Canada Gazette, Part II", detail: "Registered regulations and orders, with coming-into-force dates", live: true },
-  { name: "Government of Canada news", detail: "Departmental news releases, backgrounders and statements", live: true },
-  { name: "Assemblée nationale du Québec", detail: "Quebec bills, stages and assent, current and previous sessions", live: true },
-  { name: "Gazette officielle du Québec", detail: "Quebec regulations", live: false },
-  { name: "Quebec government news", detail: "Ministerial announcements", live: false },
-  { name: "Municipal (Montréal, Québec City)", detail: "By-laws and council decisions", live: false },
-];
+/** Short public descriptions; coverage status itself always comes from the sources table. */
+const SOURCE_DETAIL: Record<string, string> = {
+  "ca-legisinfo": "Every federal bill, its stage, votes and Royal Assent",
+  "ca-gazette-p1": "Proposed regulations, consultations and comment deadlines",
+  "ca-gazette-p2": "Registered regulations and orders, with coming-into-force dates",
+  "ca-news": "Departmental news releases, backgrounders and statements",
+  "qc-assnat-bills": "Quebec bills, stages and assent, current and previous sessions",
+  "qc-gazette-officielle": "Draft regulations, regulations and orders (official index, linked to each PDF)",
+  "qc-news": "Press releases from Quebec ministries and public bodies",
+  "qc-municipal-mtl": "By-laws, zoning and council decisions",
+};
+
+type SourceRow = { id: string; name: string; publisher: string; connection_status: string; enabled: boolean };
+
+async function coverageSources(): Promise<SourceRow[] | null> {
+  try {
+    return (await adminDb()`
+      select s.id, s.name, s.publisher, s.connection_status, s.enabled from public.sources s
+      join public.jurisdictions j on j.code = s.jurisdiction_code
+      order by case j.level when 'federal' then 0 when 'provincial' then 1 else 2 end, s.id`) as unknown as SourceRow[];
+  } catch {
+    return null;
+  }
+}
+
+function sourceState(s: SourceRow): { live: boolean; note: string | null } {
+  if (s.connection_status === "planned" || !s.enabled) return { live: false, note: "planned" };
+  if (s.connection_status === "operational") return { live: true, note: null };
+  if (s.connection_status === "not_connected") return { live: false, note: "connected — first sync pending" };
+  return { live: false, note: "temporarily unavailable" };
+}
 
 export default async function Landing() {
-  const [stats, session] = await Promise.all([coverageStats(), getSession()]);
+  const [stats, session, sources] = await Promise.all([coverageStats(), getSession(), coverageSources()]);
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-line bg-ink-950/90 backdrop-blur">
@@ -109,17 +130,24 @@ export default async function Landing() {
         <div className="mx-auto max-w-6xl px-6 py-20">
           <h2 className="text-2xl font-semibold tracking-tight">Coverage — stated plainly</h2>
           <p className="mt-2 max-w-2xl text-sm text-muted">We only claim coverage for sources that are actually connected. Planned sources are listed as planned.</p>
-          <ul className="mt-8 grid gap-3 md:grid-cols-2">
-            {SOURCES.map((s) => (
-              <li key={s.name} className="flex items-start gap-3 rounded-lg border border-line bg-ink-900 px-4 py-3">
-                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${s.live ? "bg-signal-green" : "bg-line-strong"}`} />
-                <div>
-                  <div className="text-sm text-fg">{s.name} {!s.live ? <span className="ml-1 text-xs text-faint">— planned</span> : null}</div>
-                  <div className="text-xs text-muted">{s.detail}</div>
-                </div>
-              </li>
-            ))}
-          </ul>
+          {sources ? (
+            <ul className="mt-8 grid gap-3 md:grid-cols-2">
+              {sources.map((s) => {
+                const st = sourceState(s);
+                return (
+                  <li key={s.id} className="flex items-start gap-3 rounded-lg border border-line bg-ink-900 px-4 py-3">
+                    <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${st.live ? "bg-signal-green" : "bg-line-strong"}`} />
+                    <div>
+                      <div className="text-sm text-fg">{s.name} {st.note ? <span className="ml-1 text-xs text-faint">— {st.note}</span> : null}</div>
+                      <div className="text-xs text-muted">{SOURCE_DETAIL[s.id] ?? s.publisher}</div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-8 text-sm text-muted">Coverage information is temporarily unavailable.</p>
+          )}
         </div>
       </section>
 

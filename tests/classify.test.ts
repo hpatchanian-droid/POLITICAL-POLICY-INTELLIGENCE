@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, matchKeywords } from "@/lib/classify";
+import { classify, matchKeywords, stripPortfolioTitles, normalizeText } from "@/lib/classify";
 
 describe("classify", () => {
   it("assigns construction and real estate for housing legislation (title match)", () => {
@@ -46,5 +46,39 @@ describe("matchKeywords", () => {
   it("matches whole words, case- and accent-insensitively", () => {
     expect(matchKeywords(["prompt payment", "logement"], { title: "Federal Prompt Payment for Construction Work Act", summary: "LOGEMENT abordable" })).toEqual(["prompt payment", "logement"]);
     expect(matchKeywords(["tax"], { title: "Taxonomy update" })).toEqual([]);
+  });
+});
+
+describe("ministerial portfolio titles", () => {
+  it("do not make a release about something else look like a housing item", () => {
+    const c = classify({
+      title: "La ministre de la Condition féminine lance l'appel de candidatures du prix Égalité",
+      summary: "La ministre de l'Enseignement supérieur, ministre responsable de l'Habitation et ministre responsable de la Condition féminine, Mme Elsie Lefebvre, lance l'appel de candidatures du prix",
+    });
+    expect(c.topics).not.toContain("housing");
+  });
+
+  it("keep the substance of the sentence that follows the title", () => {
+    const text = stripPortfolioTitles(normalizeText("La ministre de l'Habitation annonce un investissement pour la construction de 300 logements abordables"));
+    expect(text).toContain("logements abordables");
+    expect(text).not.toContain("habitation");
+    const c = classify({ title: "Investissement en habitation", summary: "La ministre de l'Habitation annonce la construction de 300 logements abordables" });
+    expect(c.topics).toContain("housing");
+  });
+});
+
+describe("ministerial offices as publishers", () => {
+  it("are not used as topic or industry evidence", () => {
+    const c = classify({
+      title: "Lancement de l'appel de candidatures des prix Égalité",
+      institution: "Cabinet de la ministre de l'Enseignement supérieur, ministre responsable de l'Habitation et ministre responsable de la Condition féminine",
+    });
+    expect(c.topics).not.toContain("housing");
+    expect(Object.keys(c.industryReasons)).toHaveLength(0);
+  });
+
+  it("a ministry (not a minister's office) still counts", () => {
+    const c = classify({ title: "Nouvelle mesure", institution: "Société d'habitation du Québec" });
+    expect(c.topics).toContain("housing");
   });
 });

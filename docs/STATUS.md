@@ -13,24 +13,25 @@ Nothing in this list is claimed as working unless a test or a manual run exercis
 |---|---|
 | `npm run typecheck` (tsc, strict) | Pass, 0 errors |
 | `npm run lint` (ESLint, Next config) | Pass, 0 errors, 0 warnings |
-| `npm test` (Vitest, against real Postgres 16) | **10 files, 88 tests, all passing** |
+| `npm test` (Vitest, against real Postgres 16, UTF8) | **11 files, 104 tests, all passing** |
 | `npm run build` (Next.js production build) | Pass |
-| `npm run e2e` (Playwright against `next start`) | **18/18 steps passing** |
+| `npm run e2e` (Playwright against `next start`) | **20/20 steps passing** |
 | Cron routes | 401 without `CRON_SECRET`, 200 with it; a second notify run creates nothing |
-| Live ingestion, all 5 operational sources | Success, 0 errors; robots.txt enforced; re-runs report records unchanged |
+| Live ingestion, all 7 operational sources | Success, 0 errors; robots.txt enforced; re-runs report records unchanged |
 
 Test suites:
 
 | Suite | Covers |
 |---|---|
 | `status` | Federal and Quebec bill-status normalization (royal assent ≠ in force, died on the Order Paper, outside order of precedence) |
-| `classify` | Topic and industry classification, primary vs secondary topics, French terms |
-| `scoring` | Relevance reasons, caps, the critical gate, jurisdiction and keyword weighting |
+| `classify` | Topic and industry classification, primary vs secondary topics, French terms, French ministerial portfolio titles not counted as subject evidence |
+| `scoring` | Relevance reasons, caps, the critical gate, the high gate for administrative instruments, jurisdiction and keyword weighting |
 | `decode` | Charset decoding (stray invalid byte, legacy encodings, BOM) |
 | `robots` | robots.txt parsing against the real Assemblée nationale file; wildcards; 4xx/5xx handling; caching; `Retry-After` |
-| `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale) |
+| `parsers` | Each connector's parser against **real official pages saved on 2026-12-08** (LEGISinfo JSON, Gazette Parts I and II, Assemblée nationale, Québec press-release RSS, Gazette officielle du Québec issue list and issue index) |
 | `pipeline` | Insert, version and typed change detection; alert generation; dedupe across runs; email outbox; changes before an organization existed are ignored |
-| `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change |
+| `ai` | Citation verification, injection detection and wrapping, the engine with a mock provider, re-queue on source change, no analysis for records without source text |
+| `search` | Accent-insensitive search ("quebec" and "québec" return the same results) |
 | `rls` | Cross-organization isolation for reads and writes, role restrictions, profile column restrictions, invitations bound to the invitee's email |
 | `auth` | Local sign-up and sign-in, session verification and tampering, reset tokens, rate limiting |
 
@@ -41,6 +42,8 @@ The e2e steps cover:
 - detail-page panel separation
 - save, track and keyword watchlist
 - French search and saved search
+- a Gazette officielle du Québec record: no stored text notice, no AI analysis, link to the official PDF
+- accent-insensitive search for a Québec government release
 - regulatory page
 - profile save, which recomputes relevance
 - notification preferences
@@ -53,16 +56,18 @@ The e2e steps cover:
 
 ## Complete and tested
 
-- **Official-source ingestion with real data.** The local database holds 701 developments:
-  606 federal and 95 Quebec.
+- **Official-source ingestion with real data.** The local database holds 833 developments:
+  606 federal and 227 Quebec.
 
   | Source | Records |
   |---|---|
   | LEGISinfo bills (federal) | 208 |
   | Canada Gazette Part I | 120 |
   | Canada Gazette Part II | 96 |
-  | Government of Canada news | 180 |
+  | Government of Canada news | 182 |
   | Assemblée nationale du Québec bills (current and previous session) | 95 |
+  | Gazette officielle du Québec, Partie 2 (last 6 issues, index only) | 124 |
+  | Gouvernement du Québec press releases (feed's current window) | 8 |
 
   The client sends an honest User-Agent and throttles requests per host. It honours
   robots.txt and `Retry-After`, and decodes charsets correctly.
@@ -73,9 +78,20 @@ The e2e steps cover:
 - **Regulatory monitoring.** Proposed regulations with comment deadlines (Part I), final
   regulations (Part II), and a reminder on the regulatory page that a registered regulation
   is not necessarily in force.
+  - **Quebec:** draft regulations, regulations, orders in council and notices from the
+    *Gazette officielle du Québec*, Partie 2. The Gazette is published as PDF, so these
+    records are an **index**: title, section, issue, date and a link to the instrument's PDF.
+    The text is not extracted or stored, the detail page says so, and no AI analysis is run
+    on these records (the engine refuses records without source text). Quebec comment
+    periods are not extracted; the regulatory page tells users to open the notice.
+- **Quebec government news.** Communiqués from the Gouvernement du Québec RSS feed
+  (`quebec.ca/fil-de-presse.rss`). Statements from parliamentary party wings and parties
+  published on the same feed are excluded: they are not government announcements. Media
+  advisories are labeled as such.
 - **Explainable relevance ranking.** Each organization's score comes with point-by-point
-  reasons. For a construction profile: 7 critical, 51 high, 92 medium and 551 low out of
-  701.
+  reasons. For a construction profile: 8 critical, 47 high, 124 medium and 654 low out of
+  833. Administrative instruments (appointments, delegations, designations) are capped at
+  Medium.
 - **Detail pages.** The three panels are visibly separate:
   - **VERIFIED FACTS**
   - **AI ANALYSIS**: shows its honest state when not configured, not in plan, failed or stale
@@ -84,6 +100,7 @@ The e2e steps cover:
   Detail pages also show the timeline, votes, related items, classification evidence and
   change history.
 - **Search and saved searches.** Full-text search in English and French, plus filters.
+  Search ignores accents (Postgres `unaccent`).
 - **Auth and tenancy.**
   - Local auth provider.
   - Organizations with owner, admin, analyst and viewer roles.
@@ -121,9 +138,11 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
 
 ## Not built (incomplete)
 
-- **Quebec sources beyond bills.** The *Gazette officielle du Québec* (published as PDF)
-  and Gouvernement du Québec news are registered as `planned` and shown as planned. They are
-  **not** ingested. Quebec coverage today is Assemblée nationale bills only.
+- **Gazette officielle du Québec full text.** Records are an index only; the PDF text is
+  not extracted, so there is no text search inside Quebec regulations, no comment-period
+  extraction and no AI analysis for them. Partie 1 (notices) is not ingested.
+- **Quebec news history.** The RSS feed only carries the most recent releases; older
+  releases are not back-filled.
 - **Municipal coverage.** None. Montréal is listed only as a planned source, and the product
   does not claim municipal coverage anywhere.
 - **Provinces other than Quebec.** None.
@@ -153,6 +172,13 @@ against a real account. Use the checklist in [DEPLOYMENT.md](DEPLOYMENT.md#6-pos
   fixed and the records removed.
 - **Bad Quebec author names.** Five Quebec bills showed "Nouvel auteur" as the author. The
   parser was fixed.
+- **Database encoding.** The local cluster had been created as SQL_ASCII, which stores
+  bytes without validating them. It was dumped, recreated as UTF8 (`C.UTF-8`) and restored;
+  `scripts/local-db.sh` now creates UTF8 databases and warns about old ones, and the test
+  suite refuses a non-UTF8 database.
+- **Ministerial titles as evidence.** Quebec releases signed by, for example, "la ministre
+  responsable de l'Habitation" were classified as housing news. French portfolio titles and
+  ministerial-office publishers ("Cabinet du ministre …") are no longer used as evidence.
 - **Over-ranking.** 80+ items ranked "critical" for one profile. Fixed by recalibrating the
   scoring (primary vs secondary topics, an overlap cap and a significance gate for
   critical).

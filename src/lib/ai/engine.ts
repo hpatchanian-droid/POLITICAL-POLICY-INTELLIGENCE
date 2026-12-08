@@ -40,12 +40,18 @@ export async function buildSources(developmentId: string): Promise<{ dev: Record
   return { dev, sources };
 }
 
+/** Analysis is only grounded when the record holds official text beyond its title. */
+export function hasSourceText(dev: { body_text?: unknown; summary?: unknown }): boolean {
+  return !!(dev.body_text && String(dev.body_text).trim()) || !!(dev.summary && String(dev.summary).trim());
+}
+
 export async function analyzeDevelopment(developmentId: string): Promise<{ status: string; id?: string; error?: string }> {
   const provider = getProvider();
   if (!provider) return { status: "not_configured", error: "No AI provider configured (set ANTHROPIC_API_KEY)" };
   const built = await buildSources(developmentId);
   if (!built) return { status: "not_found" };
   const { dev, sources } = built;
+  if (!hasSourceText(dev)) return { status: "no_source_text", error: "This record has no stored source text (only index metadata), so there is nothing to ground an analysis on. Read the official document instead." };
   const sql = adminDb();
 
   const injection = sources.flatMap((s) => detectInjection(s.text));

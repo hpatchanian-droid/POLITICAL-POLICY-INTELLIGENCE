@@ -58,7 +58,8 @@ function filtersSql(tx: Tx, f: FeedFilters) {
   if (f.ids) parts.push(tx`d.id = any(${f.ids})`);
   if (f.q?.trim()) {
     const q = f.q.trim().slice(0, 200);
-    parts.push(tx`(d.search @@ websearch_to_tsquery('simple', ${q}) or d.title ilike ${"%" + q.replace(/[%_]/g, "") + "%"})`);
+    parts.push(tx`(d.search @@ websearch_to_tsquery('simple', public.immutable_unaccent(${q}))
+      or public.immutable_unaccent(d.title) ilike public.immutable_unaccent(${"%" + q.replace(/[%_\\]/g, "") + "%"}))`);
   }
   if (f.jurisdiction) parts.push(tx`d.jurisdiction_code = ${f.jurisdiction}`);
   if (f.industry) parts.push(tx`${f.industry} = any(d.industries)`);

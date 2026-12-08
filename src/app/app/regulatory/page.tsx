@@ -15,15 +15,15 @@ export default async function RegulatoryPage({ searchParams }: { searchParams: S
     <>
       <PageHeader
         title="Regulatory monitoring"
-        description="Proposed regulations and consultations (Canada Gazette, Part I) and registered regulations and orders (Part II)."
+        description="Proposed and final regulations, consultations and orders from the Canada Gazette (Parts I and II) and the Gazette officielle du Québec (Partie 2)."
       />
       <div className="mb-4">
         <Notice tone="blue">
-          Proposed regulations are <strong>not in force</strong>; their comment deadlines are calculated from the publication date and comment period stated in the notice.
-          Quebec&apos;s Gazette officielle is not yet monitored.
+          Proposed regulations are <strong>not in force</strong>. For the Canada Gazette, comment deadlines are calculated from the publication date and the comment period stated in the notice.
+          For the Gazette officielle du Québec, only the official index is read: open the linked notice for its comment period.
         </Notice>
       </div>
-      <FilterBar action="/app/regulatory" f={{ ...f, type: f.type }} fields={["q", "industry", "topic", "priority", "type", "dates", "sort"]} />
+      <FilterBar action="/app/regulatory" f={{ ...f, type: f.type }} fields={["q", "jurisdiction", "industry", "topic", "priority", "type", "dates", "sort"]} />
       <Panel>
         <FeedList items={feed.items} empty={<EmptyState title="No regulatory items match these filters" />} />
         <Pagination base="/app/regulatory" params={filterParams(f)} page={feed.page} total={feed.total} pageSize={feed.pageSize} />

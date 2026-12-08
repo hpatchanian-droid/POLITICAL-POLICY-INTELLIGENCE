@@ -24,6 +24,7 @@ export async function enqueueAnalysisForChanged(ids: string[]): Promise<number> 
   const rows = await sql`
     select d.id, d.content_hash from public.developments d
     where d.id = any(${ids}) and not d.is_demo
+      and (coalesce(d.body_text, '') <> '' or coalesce(d.summary, '') <> '')
       and (d.significance >= ${MIN_SIGNIFICANCE}
            or exists (select 1 from public.relevance_scores r where r.development_id = d.id and r.priority in ('critical','high')))
       and not exists (select 1 from public.ai_analyses a where a.development_id = d.id and a.source_content_hash = d.content_hash and a.status = 'completed')`;

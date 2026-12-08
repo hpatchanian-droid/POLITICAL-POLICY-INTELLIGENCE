@@ -110,6 +110,22 @@ describe("analysis engine (mock provider)", () => {
     expect(calls.at(-1)).toContain('<source_document id="S1"');
   });
 
+  it("refuses to analyse an index-only record (no official text) and never calls the provider", async () => {
+    setProviderForTesting(mock({}));
+    const source = await ensureTestSource();
+    const bare = await adminDb().begin((tx) => upsertRecord(tx as never, source, {
+      externalId: `ai-test-bare/${Date.now()}`, type: "regulation_final", title: "Règlement modifiant le Règlement sur la qualité de l'atmosphère",
+      summary: null, bodyText: null, language: "fr", jurisdictionCode: "CA-QC", status: "published",
+      sourceUrl: "https://www.publicationsduquebec.gouv.qc.ca/fileadmin/gazette/test.pdf", publishedAt: new Date("2026-12-02"), raw: {},
+    }));
+    const before = calls.length;
+    const r = await analyzeDevelopment(bare.id);
+    expect(r.status).toBe("no_source_text");
+    expect(calls.length).toBe(before);
+    const [{ n }] = await adminDb()`select count(*)::int as n from public.ai_analyses where development_id = ${bare.id}`;
+    expect(n).toBe(0);
+  });
+
   it("records refusals and failures without fabricating output", async () => {
     setProviderForTesting(mock({ status: "refused", output: undefined, error: "declined" }));
     const r = await analyzeDevelopment(devId);

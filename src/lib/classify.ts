@@ -49,6 +49,25 @@ export function termRegex(term: string): RegExp {
   return re;
 }
 
+/**
+ * Removes ministerial portfolio titles from (normalized) French text, e.g.
+ * "ministre responsable de l'habitation" in a release about an unrelated award.
+ * A portfolio name says who is speaking, not what the release is about. Only a
+ * short phrase ending at punctuation, a chained title or a typical announcement
+ * verb is removed, so the substance of a sentence is never cut.
+ */
+const FR_PORTFOLIO = new RegExp(
+  "\\bministres?\\s+(?:(?:deleguee?s?|associee?s?|responsables?)\\s+)*(?:de la|de l'|des|du|de|a la|aux|au)\\s*" +
+    "[a-z'\\- ]{2,70}?" +
+    "(?=[,.;:()]|\\s+et\\s+(?:ministre|responsable)|\\s+(?:(?:annonce|a annonce|devoile|lance|salue|souligne|participe|presente|confirme|invite|rappelle|tient|sera|est|mme)\\b|m\\.)|$)",
+  "g",
+);
+const FR_RESPONSIBLE = /\bet\s+responsables?\s+(?:de la|de l'|des|du|de)\s*[a-z'\- ]{2,70}?(?=[,.;:()]|$)/g;
+
+export function stripPortfolioTitles(normalized: string): string {
+  return normalized.replace(FR_PORTFOLIO, " ").replace(FR_RESPONSIBLE, " ");
+}
+
 const FIELD_WEIGHTS: [keyof ClassificationInput, number][] = [
   ["title", 3],
   ["titleAlt", 3],
@@ -57,11 +76,23 @@ const FIELD_WEIGHTS: [keyof ClassificationInput, number][] = [
   ["body", 1],
 ];
 
+/**
+ * A minister's office ("Cabinet de la ministre de X, ministre responsable de Y…")
+ * names every portfolio the minister holds, so it says nothing about the subject
+ * of a given release. Such publishers are not used as topic or industry evidence.
+ */
+export function isMinisterialOffice(institution: string | null | undefined): boolean {
+  return !!institution && /^\s*cabinet\b|^\s*office of the (?:prime )?minister\b/i.test(institution);
+}
+
 export function classify(input: ClassificationInput): Classification {
+  if (isMinisterialOffice(input.institution)) input = { ...input, institution: null };
   const fields = FIELD_WEIGHTS.map(([k, w]) => ({
     key: k,
     weight: w,
-    text: normalizeText(k === "body" ? (input.body ?? "").slice(0, 15000) : (input[k] ?? "") as string),
+    text: ((t: string) => (k === "institution" ? t : stripPortfolioTitles(t)))(
+      normalizeText(k === "body" ? (input.body ?? "").slice(0, 15000) : (input[k] ?? "") as string),
+    ),
   })).filter((f) => f.text.length > 0);
 
   const matches: TopicMatch[] = [];
